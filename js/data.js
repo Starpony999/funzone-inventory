@@ -996,39 +996,78 @@ export function getItems(store) {
   return storeItems(store).map((item) => ({ ...item }));
 }
 
-// A quick-count group is a label plus a word that appears in the item name.
+// A quick-count group is a label plus one or more words that appear in the item name.
+// excludeGroups drops anything that already belongs to those groups.
+// skip drops names that match the word but are not part of the count.
 // Add another line here to get a button, a search match, and the same count screen.
 export const COUNT_GROUPS = [
   { id: "lego", label: "Legos", keyword: "lego", noun: "set", nouns: "sets", side: "count the sets" },
   { id: "monopoly", label: "Monopoly", keyword: "monopoly", noun: "game", nouns: "games", side: "count the games" },
+  { id: "squish", label: "Squishmallows", keyword: "squishmallow", noun: "squishmallow", nouns: "squishmallows", side: "count them" },
+  {
+    id: "melissa",
+    label: "Melissa & Doug Animals",
+    keywords: ["melissa", "m&d", "m & d"],
+    noun: "animal",
+    nouns: "animals",
+    side: "count the animals",
+    // The sheet also has Melissa & Doug dress-up shoes and a rug. Those are not animals.
+    skip: [/dress-?up shoes/i, /\brug\b/i],
+  },
+  {
+    id: "plush",
+    label: "Plush",
+    keyword: "plush",
+    noun: "plush",
+    nouns: "plush",
+    side: "count them",
+    excludeGroups: ["squish", "melissa"],
+  },
 ];
 
 export function groupById(id) {
   return COUNT_GROUPS.find((group) => group.id === id) || null;
 }
 
-// "lego", "legos", and "Legos" open the Lego group. The label and the keyword both match.
+function groupKeywords(group) {
+  const list = group.keywords || (group.keyword ? [group.keyword] : []);
+  return list.map((word) => String(word).toLowerCase());
+}
+
+function nameMatchesGroup(name, group) {
+  const text = String(name || "").toLowerCase();
+  if (!groupKeywords(group).some((word) => word && text.includes(word))) return false;
+  return !(group.skip || []).some((pattern) => pattern.test(String(name || "")));
+}
+
+// "lego", "legos", and "Legos" open the Lego group. The label and each keyword match.
 export function groupForQuery(query) {
   const text = String(query || "").trim().toLowerCase();
   if (!text) return null;
   return COUNT_GROUPS.find((group) => {
-    const word = group.keyword.toLowerCase();
-    return text === word || text === word + "s" || text === group.label.toLowerCase();
+    if (text === group.label.toLowerCase()) return true;
+    return groupKeywords(group).some((word) => text === word || text === word + "s");
   }) || null;
 }
 
-// Items on this store's list whose name contains the group's keyword.
+// Items on this store's list for one group.
 // Sorted by the number in the name, then the name.
-export function groupItems(store, groupOrId) {
+// A group can leave out items that already belong to another group.
+export function groupItems(store, groupOrId, seen) {
   const group = typeof groupOrId === "string" ? groupById(groupOrId) : groupOrId;
   if (!group) return [];
-  const keyword = group.keyword.toLowerCase();
+  const taken = seen || new Set();
+  for (const id of group.excludeGroups || []) {
+    if (taken.has(id)) continue;
+    taken.add(id);
+    for (const item of groupItems(store, id, taken)) taken.add(item.name.toLowerCase());
+  }
   const numberIn = (name) => {
     const match = String(name || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
     return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
   };
   return getItems(store)
-    .filter((item) => String(item.name || "").toLowerCase().includes(keyword))
+    .filter((item) => nameMatchesGroup(item.name, group) && !taken.has(String(item.name || "").toLowerCase()))
     .sort((a, b) => numberIn(a.name) - numberIn(b.name) || a.name.localeCompare(b.name));
 }
 

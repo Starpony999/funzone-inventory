@@ -665,6 +665,10 @@ try {
             { name: "Lego 8,000", tickets: 8000 },
             { name: "Monopoly Sparkle Edition", tickets: 6000 },
             { name: "Bluey Monopoly Junior", tickets: 4000 },
+            { name: "Squishmallow 8in Dog", tickets: 2000 },
+            { name: "2,000 Plush", tickets: 2000 },
+            { name: "Melissa & Doug Elephant", tickets: 15000 },
+            { name: "Melissa & Doug Dress-up shoes", tickets: 500 },
           ],
         },
       }));
@@ -715,6 +719,19 @@ try {
   await see(legoPage, "already counted in Front");
   await click(legoPage, '[data-action="group-add"]');
   await see(legoPage, "Saved");
+  await click(legoPage, '[data-action="scan-next"]');
+  await click(legoPage, '[data-action="open-group"][data-group="squish"]');
+  await see(legoPage, "Squishmallow 8in Dog");
+  assert.equal((await text(legoPage)).includes("2,000 Plush"), false);
+  await click(legoPage, '[data-action="back"]');
+  await click(legoPage, '[data-action="open-group"][data-group="plush"]');
+  await see(legoPage, "2,000 Plush");
+  assert.equal((await text(legoPage)).includes("Squishmallow"), false);
+  await click(legoPage, '[data-action="back"]');
+  await click(legoPage, '[data-action="open-group"][data-group="melissa"]');
+  await see(legoPage, "Melissa & Doug Elephant");
+  assert.equal((await text(legoPage)).includes("Dress-up shoes"), false);
+  await legoPage.screenshot({ path: `${outDir}/35-groups.png` });
 
   assert.deepEqual(errors, []);
   console.log("browser flow ok");

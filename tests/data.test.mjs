@@ -192,7 +192,34 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     ]);
     assert.equal(groupForQuery("monopoly").id, "monopoly");
     assert.equal(groupForQuery("legos").id, "lego");
+    assert.equal(groupForQuery("squishmallows").id, "squish");
+    assert.equal(groupForQuery("m&d").id, "melissa");
     assert.equal(groupForQuery("opoly"), null);
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [
+          { name: "Squishmallow 8in Dog", tickets: 2000 },
+          { name: "2,000 Plush", tickets: 2000 },
+          { name: "Squishmallow Plush Hoodie", tickets: 3000 },
+          { name: "Melissa & Doug Elephant", tickets: 15000 },
+          { name: "Melissa & Doug Dress-up shoes", tickets: 500 },
+          { name: "melissa & doug Rug", tickets: 15000 },
+          { name: "M&D Cheetah", tickets: 8000 },
+        ],
+      },
+    }));
+    reloadLocalData();
+    assert.deepEqual(groupItems("WPR", "squish").map((item) => item.name), [
+      "Squishmallow 8in Dog",
+      "Squishmallow Plush Hoodie",
+    ]);
+    assert.deepEqual(groupItems("WPR", "melissa").map((item) => item.name), [
+      "M&D Cheetah",
+      "Melissa & Doug Elephant",
+    ]);
+    assert.deepEqual(groupItems("WPR", "plush").map((item) => item.name), ["2,000 Plush"]);
     resetLocalData();
     assert.equal(frontNet(120, 50), 70);
     assert.equal(frontNet(30, 50), -20);

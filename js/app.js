@@ -612,9 +612,9 @@ function countScreen() {
   const word = packWord();
   const ready = nBoxes != null && nLoose != null && (!using || named || nPer != null);
   const total = ready ? (using ? nBoxes * size : 0) + nLoose : null;
-  const canSave = ready && (using
-    ? (nBoxes > 0 && size > 0) || nLoose > 0 || state.loose === "0"
-    : state.loose !== "");
+  const canSave = ready && Number.isFinite(total) && (using
+    ? String(state.boxes).trim() !== "" || String(state.loose).trim() !== "" || String(state.per).trim() !== ""
+    : String(state.loose).trim() !== "");
   const looseLive = exprLive(state.loose);
   const boxLive = exprLive(state.boxes);
   const perLive = exprLive(state.per);
@@ -1466,7 +1466,7 @@ function countTotal() {
   const nBoxes = exprNumber(state.boxes);
   const nLoose = exprNumber(state.loose);
   if (nLoose == null || nBoxes == null || (usingBoxes() && !namedPack() && size == null)) return null;
-  if (usingBoxes() && nBoxes > 0 && size > 0) return nBoxes * size + nLoose;
+  if (usingBoxes() && Number.isFinite(size)) return nBoxes * size + nLoose;
   return nLoose;
 }
 
@@ -1475,7 +1475,7 @@ function countPayload(count, extra) {
   const size = usingBoxes() ? (named ? packSize() : exprNumber(state.per)) : 0;
   const nBoxes = exprNumber(state.boxes) || 0;
   const nLoose = exprNumber(state.loose) || 0;
-  const packed = usingBoxes() && nBoxes > 0 && size > 0;
+  const packed = usingBoxes() && nBoxes !== 0 && size > 0;
   if (packed && !named && state.store && state.item) {
     savePackSize(state.store, state.item.name, size, packWord());
   }
@@ -1563,7 +1563,8 @@ function padPress(key) {
     set((value || "0") + ".");
   } else if (mathKey) {
     if (!countMath || value.length >= 24) return;
-    set(value + key);
+    if (key === "-" && (value === "" || value === "0")) set("-");
+    else set(value + key);
   } else {
     const limit = countMath ? 24 : 6;
     if (value.length >= limit) return;

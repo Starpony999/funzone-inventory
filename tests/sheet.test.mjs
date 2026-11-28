@@ -217,6 +217,33 @@ describe("sheet writes", { concurrency: false }, () => {
     assert.equal(getCounts().length, 0);
   });
 
+  test("a short front of the bin is queued as a negative piece count", async () => {
+    const calls = recordingClient();
+    saveCount({
+      store: "WPR",
+      section: "Front",
+      item: "Samurai Sword",
+      tickets: 300,
+      kind: "count",
+      count: -48,
+      loose: 2,
+      gross: 2,
+      frontCount: 50,
+      frontFull: false,
+    });
+    await whenSheetIdle();
+    const job = calls.find((call) => call.action === "applyCount");
+    assert.equal(job.section, "Front");
+    assert.equal(job.delta.pieces, -48);
+    assert.equal(Number.isNaN(job.delta.pieces), false);
+    const mapped = mapCountOntoRow(
+      { kind: "count", section: "Front", count: -48 },
+      { J: 0 },
+      job.delta,
+    );
+    assert.equal(mapped.updates.J, -48);
+  });
+
   test("a count aimed at another section is queued for that section", async () => {
     const calls = recordingClient();
     saveCount({

@@ -833,7 +833,9 @@ export function frontNet(gross, frontCount) {
 }
 
 export function formatNumber(n) {
-  return Number(n || 0).toLocaleString("en-US");
+  const number = Number(n);
+  if (!Number.isFinite(number)) return "0";
+  return number.toLocaleString("en-US");
 }
 
 export function formatTickets(t) {

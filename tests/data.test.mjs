@@ -367,6 +367,10 @@ describe("count math, containers, and barcode undo", () => {
     assert.equal(evalCountExpr("18+4").value, 22);
     assert.equal(evalCountExpr("(3x6)+2").value, 20);
     assert.equal(evalCountExpr("3 × 6").value, 18);
+    assert.equal(evalCountExpr("-5").value, -5);
+    assert.equal(evalCountExpr("-(3x6)+2").value, -16);
+    assert.equal(evalCountExpr("3 x -2").value, -6);
+    assert.equal(evalCountExpr("-").ok, false);
     assert.equal(evalCountExpr("3 x").ok, false);
     assert.equal(evalCountExpr("").empty, true);
   });

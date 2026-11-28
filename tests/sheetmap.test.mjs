@@ -228,7 +228,7 @@ describe("mapCountOntoRow", () => {
     assert.equal(mapped.skipped[0].reason, "not a number");
   });
 
-  test("replace and undo pass a difference, and the result does not go below zero", () => {
+  test("a piece count keeps a negative result, including a short front of a bin", () => {
     const replaced = mapCountOntoRow(
       { kind: "count", section: "Front" },
       { J: 10 },
@@ -240,14 +240,19 @@ describe("mapCountOntoRow", () => {
       { J: 2 },
       { pieces: -5, ounces: 0, quarters: 0 },
     );
-    assert.equal(undo.updates.J, 0);
-    assert.equal(undo.clamped, true);
+    assert.equal(undo.updates.J, -3);
+    assert.equal(undo.clamped, false);
     const frontShort = mapCountOntoRow(
       { kind: "count", section: "Front" },
       { J: 0 },
-      { pieces: -20, ounces: 0, quarters: 0, allowNegative: true },
+      { pieces: -20, ounces: 0, quarters: 0 },
     );
     assert.equal(frontShort.updates.J, -20);
     assert.equal(frontShort.clamped, false);
+    const backShort = mapCountOntoRow(
+      { kind: "count", section: "Back", count: -2 },
+      { K: 1 },
+    );
+    assert.equal(backShort.updates.K, -1);
   });
 });

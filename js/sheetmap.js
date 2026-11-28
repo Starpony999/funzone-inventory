@@ -275,10 +275,8 @@ export function mapCountOntoRow(entry, row = {}, delta = null) {
       else if (current == null) skipped.push({ column, reason: "not a number" });
       else {
         const raw = current + amount.pieces;
-        const allowNegative = !!(delta && delta.allowNegative);
-        const next = raw < 0 && !allowNegative ? 0 : round3(raw);
-        if (raw < 0 && !allowNegative) clamped = true;
-        updates[column] = next;
+        if (!Number.isFinite(raw)) skipped.push({ column, reason: "not a number" });
+        else updates[column] = round3(raw);
       }
     }
   }

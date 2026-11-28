@@ -669,7 +669,7 @@ function mapCountOntoRow_(sheet, row, section, delta) {
   if (pieces) {
     var col = SECTION_COL[section];
     if (!col) skipped.push({ column: null, reason: "unknown section" });
-    else writeAddedNumber_(sheet, row, col, pieces, updates, skipped, !!delta.allowNegative);
+    else writeAddedNumber_(sheet, row, col, pieces, updates, skipped, true);
   }
 
   if (ounces) {
@@ -710,6 +710,13 @@ function writeAddedNumber_(sheet, row, col, delta, updates, skipped, allowNegati
     return;
   }
   var raw = numberOrZero_(currentRaw) + delta;
+  if (!isFinite(raw)) {
+    skipped.push({ column: letter, reason: "not a number" });
+    return;
+  }
+  // Piece columns (J, K, L) keep a negative result. A short front of a bin
+  // is gross minus column I, and that difference is written exactly.
+  // Bin quarters still stop at 0.
   var next = raw < 0 && !allowNegative ? 0 : Math.round(raw * 1000) / 1000;
   range.setValue(next);
   updates[letter] = next;

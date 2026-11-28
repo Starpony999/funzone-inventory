@@ -663,6 +663,8 @@ try {
             { name: "Lego 13,000", tickets: 13000 },
             { name: "Dum Dum Pops", tickets: 20 },
             { name: "Lego 8,000", tickets: 8000 },
+            { name: "Monopoly Sparkle Edition", tickets: 6000 },
+            { name: "Bluey Monopoly Junior", tickets: 4000 },
           ],
         },
       }));
@@ -675,29 +677,43 @@ try {
   await click(legoPage, '[data-action="store"][data-store="WPR"]');
   await click(legoPage, '[data-action="section"][data-section="Front"]');
   await see(legoPage, "Legos");
+  await see(legoPage, "Monopoly");
   await legoPage.click("#typed", { clickCount: 3 });
   await legoPage.type("#typed", "lego");
-  await see(legoPage, "count every set");
-  await click(legoPage, '[data-action="open-lego"]');
+  await see(legoPage, "count the sets");
+  await click(legoPage, '[data-action="open-group"][data-group="lego"]');
   await see(legoPage, "Lego 8,000");
   await see(legoPage, "8,000 tickets");
   await see(legoPage, "Lego 13,000");
   assert.equal((await text(legoPage)).includes("Dum Dum Pops"), false);
-  await click(legoPage, '[data-action="lego-pick"][data-index="0"][data-choice="1"]');
-  await click(legoPage, '[data-action="lego-pick"][data-index="1"][data-choice="more"]');
-  await legoPage.type(".lego-extra", "3 x 2");
+  await click(legoPage, '[data-action="group-pick"][data-index="0"][data-choice="1"]');
+  await click(legoPage, '[data-action="group-pick"][data-index="1"][data-choice="more"]');
+  await legoPage.type(".group-extra", "3 x 2");
   await see(legoPage, "= 6");
   await legoPage.screenshot({ path: `${outDir}/33-legos.png` });
-  await click(legoPage, '[data-action="save-lego"]');
+  await click(legoPage, '[data-action="save-group"]');
   await see(legoPage, "Saved");
   await see(legoPage, "1 pcs");
   await see(legoPage, "6 pcs");
   await click(legoPage, '[data-action="scan-next"]');
-  await click(legoPage, '[data-action="open-lego"]');
-  await click(legoPage, '[data-action="lego-pick"][data-index="0"][data-choice="2"]');
-  await click(legoPage, '[data-action="save-lego"]');
+  await legoPage.click("#typed", { clickCount: 3 });
+  await legoPage.type("#typed", "monopoly");
+  await see(legoPage, "count the games");
+  await click(legoPage, '[data-action="open-group"][data-group="monopoly"]');
+  await see(legoPage, "Bluey Monopoly Junior");
+  await see(legoPage, "Monopoly Sparkle Edition");
+  assert.equal((await text(legoPage)).includes("Lego 8,000"), false);
+  await click(legoPage, '[data-action="group-pick"][data-index="0"][data-choice="2"]');
+  await legoPage.screenshot({ path: `${outDir}/34-monopoly.png` });
+  await click(legoPage, '[data-action="save-group"]');
+  await see(legoPage, "Saved");
+  await see(legoPage, "2 pcs");
+  await click(legoPage, '[data-action="scan-next"]');
+  await click(legoPage, '[data-action="open-group"][data-group="lego"]');
+  await click(legoPage, '[data-action="group-pick"][data-index="0"][data-choice="2"]');
+  await click(legoPage, '[data-action="save-group"]');
   await see(legoPage, "already counted in Front");
-  await click(legoPage, '[data-action="lego-add"]');
+  await click(legoPage, '[data-action="group-add"]');
   await see(legoPage, "Saved");
 
   assert.deepEqual(errors, []);

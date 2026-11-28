@@ -996,16 +996,44 @@ export function getItems(store) {
   return storeItems(store).map((item) => ({ ...item }));
 }
 
-// Every set on this store's list whose name contains "lego".
+// A quick-count group is a label plus a word that appears in the item name.
+// Add another line here to get a button, a search match, and the same count screen.
+export const COUNT_GROUPS = [
+  { id: "lego", label: "Legos", keyword: "lego", noun: "set", nouns: "sets", side: "count the sets" },
+  { id: "monopoly", label: "Monopoly", keyword: "monopoly", noun: "game", nouns: "games", side: "count the games" },
+];
+
+export function groupById(id) {
+  return COUNT_GROUPS.find((group) => group.id === id) || null;
+}
+
+// "lego", "legos", and "Legos" open the Lego group. The label and the keyword both match.
+export function groupForQuery(query) {
+  const text = String(query || "").trim().toLowerCase();
+  if (!text) return null;
+  return COUNT_GROUPS.find((group) => {
+    const word = group.keyword.toLowerCase();
+    return text === word || text === word + "s" || text === group.label.toLowerCase();
+  }) || null;
+}
+
+// Items on this store's list whose name contains the group's keyword.
 // Sorted by the number in the name, then the name.
-export function legoItems(store) {
+export function groupItems(store, groupOrId) {
+  const group = typeof groupOrId === "string" ? groupById(groupOrId) : groupOrId;
+  if (!group) return [];
+  const keyword = group.keyword.toLowerCase();
   const numberIn = (name) => {
     const match = String(name || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
     return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
   };
   return getItems(store)
-    .filter((item) => /lego/i.test(item.name))
+    .filter((item) => String(item.name || "").toLowerCase().includes(keyword))
     .sort((a, b) => numberIn(a.name) - numberIn(b.name) || a.name.localeCompare(b.name));
+}
+
+export function legoItems(store) {
+  return groupItems(store, "lego");
 }
 
 // Words of a query, with case and punctuation (including parentheses) removed.

@@ -235,10 +235,10 @@ function sheetItems(store) {
   return block.items.map((item) => ({
     name: String(item.name || "").trim(),
     tickets: item.tickets == null || item.tickets === "" ? null : Number(item.tickets),
-    fullBin: item.fullBin > 0 ? Number(item.fullBin) : null,
+    fullBin: recordedCount(item.fullBin),
     perOz: item.perOz > 0 ? Number(item.perOz) : null,
     barcode: item.barcode || null,
-    frontCount: item.frontCount == null || item.frontCount === "" ? null : Number(item.frontCount),
+    frontCount: recordedCount(item.frontCount),
   })).filter((item) => item.name);
 }
 
@@ -286,15 +286,30 @@ function readMeasures() {
   return mem.measures;
 }
 
+function measurePending(store, field, name) {
+  const action = field === "fullBin" ? "saveFullBin" : "saveFrontCount";
+  return readOutbox().some((job) => job.action === action && job.store === store && job.item === name);
+}
+
 function withSavedMeasures(store, items) {
   const saved = readMeasures();
+  // A loaded month tab is the source of truth. An empty column I or T on that
+  // tab is empty, even if this phone answered the question before. The phone's
+  // copy is used while the sheet isn't loaded, while Testing is holding the
+  // write, or while that write is still waiting to be sent.
+  const sheetBacked = catalogInfo(store).source === "sheet";
+  const keepLocal = !sheetBacked || getTesting().skipItems;
   return items.map((item) => {
     const key = store + ":" + item.name;
-    const fullBin = saved.fullBin[key];
-    const frontCount = saved.front[key];
-    const next = { ...item };
-    if (fullBin > 0) next.fullBin = fullBin;
-    if (frontCount > 0) next.frontCount = frontCount;
+    const next = {
+      ...item,
+      fullBin: recordedCount(item.fullBin),
+      frontCount: recordedCount(item.frontCount),
+    };
+    const localFull = recordedCount(saved.fullBin[key]);
+    const localFront = recordedCount(saved.front[key]);
+    if (localFull && (keepLocal || measurePending(store, "fullBin", item.name))) next.fullBin = localFull;
+    if (localFront && (keepLocal || measurePending(store, "frontCount", item.name))) next.frontCount = localFront;
     return next;
   });
 }
@@ -814,14 +829,27 @@ export function isDoubleBin(value) {
   return text === "yes" || text === "true" || text === "y";
 }
 
-// Match the store's name column, trimmed and case-insensitive.
-// doubleBin is only for Cottleville.
+function looseName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// A blank, 0, or spaces in column I or T is not a recorded count.
+export function recordedCount(value) {
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (value == null || value === "" || typeof value === "boolean") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+// Match the store's name column. Extra spaces and capitals still match.
+// doubleBin is only for Cottleville. A WPR name does not make the CPR item a bin.
 export function binFlags(store, name, rows) {
-  const wanted = String(name || "").trim().toLowerCase();
+  const wanted = looseName(name);
   const none = { bin: false, doubleBin: false };
   if (!wanted || (store !== "WPR" && store !== "CPR")) return none;
   for (const row of rows || []) {
-    const label = String(store === "CPR" ? row.CPR : row.WPR || "").trim().toLowerCase();
+    const label = looseName(store === "CPR" ? row.CPR : row.WPR);
     if (!label || label !== wanted) continue;
     return { bin: true, doubleBin: store === "CPR" && isDoubleBin(row.doubleBin) };
   }

@@ -152,6 +152,9 @@ try {
   await click(page, '[data-action="section"][data-section="Front"]');
   await page.type("#typed", "041116023459");
   await click(page, '[data-action="lookup"]');
+  await see(page, "How many pieces fit in the front of the bin?");
+  await pad(page, ["4", "0"]);
+  await click(page, '[data-action="save-measure"]');
   await see(page, "How full is the bin?");
   await see(page, "Count instead");
   assert.equal((await text(page)).includes("How are you counting it?"), false);
@@ -243,6 +246,9 @@ try {
   await click(page, '[data-action="back"]');
   await page.type("#typed", "041116023459");
   await click(page, '[data-action="lookup"]');
+  await see(page, "How many pieces fit in the front of the bin?");
+  await pad(page, ["4", "0"]);
+  await click(page, '[data-action="save-measure"]');
   await see(page, "How full is the bin?");
   await click(page, '[data-action="bin"][data-q="1"]');
   await see(page, "Is there a second bin?");
@@ -381,6 +387,10 @@ try {
   await page.click("#typed", { clickCount: 3 });
   await page.type("#typed", "samurai");
   await click(page, '[data-action="suggest"]');
+  await see(page, "How many pieces fit in the front of the bin?");
+  await page.screenshot({ path: `${outDir}/25-front-of-bin.png` });
+  await pad(page, ["5", "0"]);
+  await click(page, '[data-action="save-measure"]');
   await see(page, "How full is the bin?");
   await see(page, "Count instead");
   await page.screenshot({ path: `${outDir}/24-bin-items.png` });
@@ -390,10 +400,6 @@ try {
   await click(page, '[data-action="save-count"]');
   await see(page, "Is the front of the bin full?");
   await click(page, '[data-action="front-no"]');
-  await see(page, "How many pieces fit in the front of the bin?");
-  await pad(page, ["5", "0"]);
-  await page.screenshot({ path: `${outDir}/25-front-of-bin.png` });
-  await click(page, '[data-action="save-measure"]');
   await see(page, "Count 120");
   await see(page, "front 50");
   await see(page, "70 pcs");
@@ -625,6 +631,9 @@ try {
   await extra.click("#typed", { clickCount: 3 });
   await extra.type("#typed", "041116023459");
   await click(extra, '[data-action="lookup"]');
+  await see(extra, "How many pieces fit in the front of the bin?");
+  await pad(extra, ["4", "0"]);
+  await click(extra, '[data-action="save-measure"]');
   await see(extra, "How full is the bin?");
   await click(extra, '[data-action="bin"][data-q="1"]');
   await see(extra, "Saved");

@@ -6,6 +6,7 @@ import {
   clearSession,
   binFlags,
   describeEntry,
+  recordedCount,
   frontNet,
   isDoubleBin,
   saveMeasure,
@@ -136,6 +137,16 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.deepEqual(binFlags("WPR", "Soldier Figurines 2in Asmt (Army Men) (144/bag)", rows), { bin: true, doubleBin: false });
     assert.deepEqual(binFlags("CPR", "Soldier Figurines 2in Asmt (Army Men) (144/bag)", rows), { bin: true, doubleBin: true });
     assert.deepEqual(binFlags("CPR", "Dum Dum Pops", rows), { bin: false, doubleBin: false });
+    assert.deepEqual(
+      binFlags("WPR", "Soldier  Figurines 2in Asmt (Army Men) (144/bag)", rows),
+      { bin: true, doubleBin: false },
+    );
+    assert.equal(recordedCount(null), null);
+    assert.equal(recordedCount(""), null);
+    assert.equal(recordedCount("  "), null);
+    assert.equal(recordedCount(0), null);
+    assert.equal(recordedCount("0"), null);
+    assert.equal(recordedCount(40), 40);
     assert.equal(frontNet(120, 50), 70);
     assert.equal(frontNet(30, 50), -20);
     assert.match(describeEntry({
@@ -151,6 +162,59 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.equal(item.fullBin, 400);
     assert.equal(item.frontCount, 50);
     setTesting({ skipItems: false });
+  });
+
+  test("an empty front count on the sheet is not hidden by an old answer on the phone", () => {
+    resetLocalData();
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [{ name: "Dum Dum Pops", tickets: 20, fullBin: 500, perOz: 1, frontCount: null }],
+      },
+    }));
+    localStorage.setItem("fz-measures", JSON.stringify({
+      fullBin: {},
+      front: { "WPR:Dum Dum Pops": 50 },
+      back: {},
+    }));
+    localStorage.setItem("fz-bin-items", JSON.stringify([
+      { short: "Pops", WPR: "Dum Dum Pops", CPR: "Dum Dum Pops", doubleBin: true },
+    ]));
+    reloadLocalData();
+    const hidden = getItems("WPR").find((row) => row.name === "Dum Dum Pops");
+    assert.equal(hidden.frontCount, null);
+    assert.equal(hidden.bin, true);
+
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [{ name: "Dum Dum Pops", tickets: 20, fullBin: 500, perOz: 1, frontCount: 12 }],
+      },
+    }));
+    reloadLocalData();
+    assert.equal(getItems("WPR").find((row) => row.name === "Dum Dum Pops").frontCount, 12);
+
+    localStorage.setItem("fz-sheet-outbox", JSON.stringify([{
+      id: "pending-front",
+      action: "saveFrontCount",
+      store: "WPR",
+      item: "Dum Dum Pops",
+      pieces: 50,
+    }]));
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [{ name: "Dum Dum Pops", tickets: 20, fullBin: null, perOz: 1, frontCount: "  " }],
+      },
+    }));
+    reloadLocalData();
+    const pending = getItems("WPR").find((row) => row.name === "Dum Dum Pops");
+    assert.equal(pending.frontCount, 50);
+    assert.equal(pending.fullBin, null);
+    resetLocalData();
   });
 
   test("CPR Oh So Jelle Pets is confirmed even though it is off the September list", () => {

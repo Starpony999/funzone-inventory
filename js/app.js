@@ -12,6 +12,7 @@ import {
   formatNumber,
   formatPieces,
   frontNet,
+  recordedCount,
   formatTickets,
   getCounts,
   catalogInfo,
@@ -92,6 +93,7 @@ const state = {
   packUnit: "box",
   countInstead: false,
   measure: "",
+  measureNext: "",
   measureInput: "",
   pendingQ: 0,
   binStep: "",
@@ -563,10 +565,27 @@ function isFrontBin() {
   return state.section === "Front" && !!(state.item && state.item.bin);
 }
 
+function needsFrontCount() {
+  return isFrontBin() && recordedCount(state.item && state.item.frontCount) == null;
+}
+
+function askFrontCount(next) {
+  state.measure = "front";
+  state.measureInput = "";
+  state.measureNext = next;
+  state.screen = "measure";
+  render();
+}
+
 function landOnItem() {
   state.countInstead = false;
   state.measure = "";
+  state.measureNext = "";
   state.binStep = "";
+  if (needsFrontCount()) {
+    askFrontCount("bin");
+    return;
+  }
   state.screen = isFrontBin() ? "bin" : "kind";
   render();
 }
@@ -1455,6 +1474,13 @@ function saveMeasureScreen() {
   state.measure = "";
   state.measureInput = "";
   if (field === "frontCount") {
+    if (state.measureNext === "bin") {
+      state.measureNext = "";
+      state.screen = "bin";
+      render();
+      return;
+    }
+    state.measureNext = "";
     saveFrontAdjusted(frontNet(state.gross, saved), saved);
     return;
   }
@@ -1584,7 +1610,10 @@ function backTarget() {
   if (state.screen === "back-fill") return state.containerPicks.length ? "back-more" : (currentBackOptions().length > 1 ? "back-type" : "kind");
   if (state.screen === "back-type" || state.screen === "back-more") return "kind";
   if (state.screen === "links") return state.screenBeforeSettings || "scan";
-  if (state.screen === "measure") return state.measure === "front" ? "front-full" : "bin";
+  if (state.screen === "measure") {
+    if (state.measure === "front" && state.measureNext === "bin") return "scan";
+    return state.measure === "front" ? "front-full" : "bin";
+  }
   if (state.screen === "front-full") return "count";
   if (state.screen === "pick" || state.screen === "kind") return "scan";
   if (state.screen === "bin2") return "bin2ask";
@@ -1835,11 +1864,8 @@ function onClick(event) {
       saveDraft(countPayload(state.gross, { frontFull: true, gross: state.gross }));
       break;
     case "front-no":
-      if (!state.item || !state.item.frontCount) {
-        state.measure = "front";
-        state.measureInput = "";
-        state.screen = "measure";
-        render();
+      if (recordedCount(state.item && state.item.frontCount) == null) {
+        askFrontCount("adjust");
       } else {
         saveFrontAdjusted(frontNet(state.gross, state.item.frontCount), state.item.frontCount);
       }

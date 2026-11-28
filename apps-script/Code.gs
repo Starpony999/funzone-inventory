@@ -298,15 +298,13 @@ function readItems_(sheet) {
     var name = String(values[i][0] || "").replace(/\s+$/g, "").replace(/^\s+/g, "");
     if (!name) continue;
     var perOz = numOrNull_(values[i][3]); // D
-    var fullBin = numOrNull_(values[i][19]); // T
-    var frontCount = numOrNull_(values[i][8]); // I, how many in front
     items.push({
       row: i + 2,
       name: name,
       tickets: numOrNull_(values[i][1]),
       perOz: perOz != null && perOz > 0 ? perOz : null,
-      fullBin: fullBin != null && fullBin > 0 ? fullBin : null,
-      frontCount: frontCount
+      fullBin: positiveCount_(values[i][19]), // T
+      frontCount: positiveCount_(values[i][8]) // I, how many in front
     });
   }
   return items;
@@ -316,6 +314,19 @@ function numOrNull_(value) {
   if (value === "" || value == null || typeof value === "boolean") return null;
   var n = Number(value);
   return isFinite(n) ? n : null;
+}
+
+// Blank, spaces, and 0 are not a saved front-of-bin or full-bin count.
+function positiveCount_(value) {
+  if (value == null || typeof value === "boolean") return null;
+  if (typeof value === "string" && value.replace(/^\s+|\s+$/g, "") === "") return null;
+  var n = Number(value);
+  if (!isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+function collapsedName_(value) {
+  return String(value || "").replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ").toLowerCase();
 }
 
 // Bin Items tab on the barcodes spreadsheet. Missing tab means no bins.
@@ -626,7 +637,7 @@ function findItemRow_(sheet, name) {
     var value = String(names[i][0] || "").replace(/^\s+|\s+$/g, "");
     if (!value) continue;
     if (value === wanted) return i + 2;
-    if (!fuzzy && value.toLowerCase() === wanted.toLowerCase()) fuzzy = i + 2;
+    if (!fuzzy && collapsedName_(value) === collapsedName_(wanted)) fuzzy = i + 2;
   }
   return fuzzy;
 }

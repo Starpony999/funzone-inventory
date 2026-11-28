@@ -14,6 +14,7 @@ import {
   addItem,
   getCounts,
   getItems,
+  legoItems,
   getPack,
   getPackSize,
   getPendingSheetRows,
@@ -147,6 +148,31 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.equal(recordedCount(0), null);
     assert.equal(recordedCount("0"), null);
     assert.equal(recordedCount(40), 40);
+  });
+
+  test("Lego sets are every item whose name contains lego, cheapest number first", () => {
+    resetLocalData();
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [
+          { name: "Lego 13,000", tickets: 13000 },
+          { name: "Dum Dum Pops", tickets: 20 },
+          { name: "LEGO Botanicals", tickets: null },
+          { name: "Lego 8,000", tickets: 8000 },
+        ],
+      },
+      CPR: {
+        tab: "CPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [{ name: "Lego 3,000", tickets: 3000 }],
+      },
+    }));
+    reloadLocalData();
+    assert.deepEqual(legoItems("WPR").map((item) => item.name), ["Lego 8,000", "Lego 13,000", "LEGO Botanicals"]);
+    assert.deepEqual(legoItems("CPR").map((item) => item.tickets), [3000]);
+    resetLocalData();
     assert.equal(frontNet(120, 50), 70);
     assert.equal(frontNet(30, 50), -20);
     assert.match(describeEntry({

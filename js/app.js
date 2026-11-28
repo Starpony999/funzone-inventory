@@ -20,6 +20,7 @@ import {
   getBarcodeLinks,
   getConnection,
   getItems,
+  legoItems,
   getPack,
   getPrefs,
   getSheetStatus,
@@ -105,6 +106,8 @@ const state = {
   banner: null,
   dupDraft: null,
   dupSection: null,
+  legoPicks: {},
+  legoConfirm: false,
   confirmClear: false,
   sheetNote: "",
   scriptUrl: "",
@@ -200,7 +203,7 @@ function render() {
   if (cameraIsOn()) stopCamera();
   app.innerHTML = shell();
   window.scrollTo(0, 0);
-  document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear));
+  document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.legoConfirm));
   if (state.screen === "scan") paintSuggestions();
 }
 
@@ -335,6 +338,7 @@ function body() {
     case "back-full": return backFullScreen();
     case "back-more": return backMoreScreen();
     case "links": return linksScreen();
+    case "lego": return legoScreen();
     case "bin":
     case "bin2": return binScreen();
     case "bin2ask": return binAskScreen();
@@ -422,8 +426,151 @@ function scanScreen() {
         <button class="btn quiet" data-action="lookup">Look up</button>
       </div>
       <div id="suggest" class="suggest"></div>
+      <button class="btn lego-open" data-action="open-lego"><span>Legos</span><span class="side">count the sets</span></button>
     </div>
     ${sessionList()}`;
+}
+
+function isLegoQuery(query) {
+  return /^legos?$/i.test(String(query || "").trim());
+}
+
+function openLego() {
+  state.typed = "";
+  state.legoPicks = {};
+  state.legoConfirm = false;
+  state.menuOpen = false;
+  state.screen = "lego";
+  render();
+}
+
+function legoPick(name) {
+  return state.legoPicks[name] || { choice: "", extra: "" };
+}
+
+function legoRowResult(pick) {
+  if (!pick || !pick.choice) return { untouched: true };
+  if (pick.choice === "0" || pick.choice === "1" || pick.choice === "2") {
+    return { count: Number(pick.choice) };
+  }
+  const parsed = evalCountExpr(pick.extra || "");
+  if (!parsed.ok || parsed.empty || !Number.isFinite(parsed.value)) return { invalid: true };
+  return { count: parsed.value };
+}
+
+function legoRows() {
+  return legoItems(state.store).map((item) => ({ item, ...legoRowResult(legoPick(item.name)) }));
+}
+
+function legoCanSave() {
+  const rows = legoRows();
+  if (rows.some((row) => row.invalid)) return false;
+  return rows.some((row) => !row.untouched);
+}
+
+function legoScreen() {
+  const items = legoItems(state.store);
+  const rows = items.length
+    ? items.map((item, index) => {
+      const pick = legoPick(item.name);
+      const choice = (value, label) => `
+        <button type="button" class="lego-dot ${pick.choice === value ? "on" : ""}" data-action="lego-pick" data-index="${index}" data-choice="${value}" role="radio" aria-checked="${pick.choice === value ? "true" : "false"}">${label}</button>`;
+      const extra = pick.choice === "more"
+        ? `<input class="lego-extra" data-index="${index}" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="How many? 3 x 2" value="${esc(pick.extra)}">
+           <p class="math" id="legoLive${index}">${esc(exprLive(pick.extra))}</p>`
+        : "";
+      const price = item.tickets == null ? "" : `<div class="small">${esc(formatTickets(item.tickets))}</div>`;
+      return `
+        <article class="lego-row">
+          <div class="lego-name">${esc(item.name)}</div>
+          ${price}
+          <div class="lego-dots" role="radiogroup" aria-label="${esc(item.name)}">
+            ${choice("0", "0")}${choice("1", "1")}${choice("2", "2")}${choice("more", "3+")}
+          </div>
+          ${extra}
+        </article>`;
+    }).join("")
+    : `<p class="sub">No Lego sets are on this store's list.</p>`;
+  return `
+    ${backButton("Back")}
+    <h1>Legos</h1>
+    <p class="sub">How many of each set are in ${esc(state.section || "this section")}? Leave a set alone if you are not counting it.</p>
+    <div class="lego-list">${rows}</div>
+    <button class="btn primary save" data-action="save-lego" ${legoCanSave() ? "" : "disabled"}>Save Legos</button>`;
+}
+
+function legoDialog() {
+  const chosen = legoRows().filter((row) => !row.untouched && !row.invalid);
+  const already = chosen.filter((row) => countsInSection(row.item.name).length);
+  return `
+    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="legoDup">
+      <div class="backdrop"></div>
+      <div class="dialog">
+        <h2 id="legoDup">${already.length === 1 ? "1 Lego set is" : already.length + " Lego sets are"} already counted in ${esc(state.section)}</h2>
+        <p class="muted" style="margin-top:6px">Add these counts to what's there, or replace the earlier ones?</p>
+        <div class="stack">
+          <button class="btn primary" data-action="lego-add">Add them</button>
+          <button class="btn quiet" data-action="lego-replace">Replace the earlier ones</button>
+          <button class="btn quiet" data-action="lego-back" style="color:var(--muted)">Go back</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function countsInSection(name) {
+  return state.entries.filter((entry) => (
+    entry.store === state.store
+    && entry.section === state.section
+    && entry.item === name
+  ));
+}
+
+function saveLego() {
+  if (!legoCanSave()) return;
+  const chosen = legoRows().filter((row) => !row.untouched && !row.invalid);
+  const already = chosen.some((row) => countsInSection(row.item.name).length);
+  if (already) {
+    state.legoConfirm = true;
+    render();
+    return;
+  }
+  commitLego("add");
+}
+
+function commitLego(mode) {
+  const chosen = legoRows().filter((row) => !row.untouched && !row.invalid);
+  let last = null;
+  for (const row of chosen) {
+    const earlier = countsInSection(row.item.name);
+    if (row.count === 0 && (mode === "add" || earlier.length === 0)) continue;
+    last = saveCount({
+      store: state.store,
+      section: state.section,
+      item: row.item.name,
+      tickets: row.item.tickets,
+      fullBin: row.item.fullBin,
+      perOz: row.item.perOz,
+      kind: "count",
+      count: row.count,
+      loose: row.count,
+    }, mode === "replace" ? earlier.map((entry) => entry.id) : []);
+  }
+  state.entries = getCounts();
+  state.lastSaved = last ? last.id : null;
+  state.legoConfirm = false;
+  state.legoPicks = {};
+  state.banner = "saved";
+  state.sheetNote = sheetNoteFor(last);
+  state.screen = "saved";
+  render();
+  const savedId = state.lastSaved;
+  whenSheetIdle().then(() => {
+    state.entries = getCounts();
+    const fresh = state.entries.find((entry) => entry.id === savedId);
+    if (fresh) state.sheetNote = sheetNoteFor(fresh);
+    else if (getSheetStatus().error) state.sheetNote = getSheetStatus().message;
+    if (state.screen === "saved" && state.lastSaved === savedId) render();
+  });
 }
 
 function pickEmpty(items) {
@@ -974,6 +1121,7 @@ function sessionList() {
 }
 
 function dialog() {
+  if (state.legoConfirm) return legoDialog();
   if (state.dupDraft && state.section) return dupDialog();
   if (state.confirmClear) return clearDialog();
   return "";
@@ -1107,16 +1255,19 @@ function paintSuggestions() {
     box.innerHTML = "";
     return;
   }
+  const lego = isLegoQuery(query)
+    ? `<button type="button" class="btn" data-action="open-lego"><span>Legos</span><span class="side">count every set</span></button>`
+    : "";
   const rows = suggestions.map((item, index) => `
     <button type="button" class="btn" data-action="suggest" data-index="${index}">
       <span>${esc(item.name)}</span>
       <span class="ticket-num">${item.tickets == null ? "" : esc(formatNumber(item.tickets))}</span>
     </button>`).join("");
-  const empty = suggestions.length
+  const empty = suggestions.length || isLegoQuery(query)
     ? ""
     : `<div class="muted" style="padding:8px 4px 4px">No match.</div>
        <button type="button" class="btn primary" data-action="add-from-search">Add as a new product</button>`;
-  box.innerHTML = rows + empty;
+  box.innerHTML = lego + rows + empty;
 }
 
 function selectKnownItem(item) {
@@ -1135,6 +1286,10 @@ function selectKnownItem(item) {
 function submitSearch() {
   const typed = state.typed.trim();
   if (!typed || !state.store) return;
+  if (isLegoQuery(typed)) {
+    openLego();
+    return;
+  }
   const found = lookupBarcode(typed, state.store, null);
   if (found.item || looksLikeBarcode(typed)) {
     handleCode(typed, null);
@@ -1610,6 +1765,7 @@ function backTarget() {
   if (state.screen === "back-fill") return state.containerPicks.length ? "back-more" : (currentBackOptions().length > 1 ? "back-type" : "kind");
   if (state.screen === "back-type" || state.screen === "back-more") return "kind";
   if (state.screen === "links") return state.screenBeforeSettings || "scan";
+  if (state.screen === "lego") return "scan";
   if (state.screen === "measure") {
     if (state.measure === "front" && state.measureNext === "bin") return "scan";
     return state.measure === "front" ? "front-full" : "bin";
@@ -1777,6 +1933,39 @@ function onClick(event) {
       break;
     case "lookup":
       submitSearch();
+      break;
+    case "open-lego":
+      openLego();
+      break;
+    case "lego-pick": {
+      const index = Number(button.dataset.index);
+      const item = legoItems(state.store)[index];
+      if (!item) break;
+      const previous = legoPick(item.name);
+      state.legoPicks = {
+        ...state.legoPicks,
+        [item.name]: { choice: button.dataset.choice, extra: previous.extra || "" },
+      };
+      const y = window.scrollY;
+      render();
+      window.scrollTo(0, y);
+      if (button.dataset.choice === "more") {
+        document.querySelector(`.lego-extra[data-index="${index}"]`)?.focus();
+      }
+      break;
+    }
+    case "save-lego":
+      saveLego();
+      break;
+    case "lego-add":
+      commitLego("add");
+      break;
+    case "lego-replace":
+      commitLego("replace");
+      break;
+    case "lego-back":
+      state.legoConfirm = false;
+      render();
       break;
     case "suggest":
       selectKnownItem(suggestions[Number(button.dataset.index)]);
@@ -1980,6 +2169,20 @@ function onClick(event) {
 }
 
 function onInput(event) {
+  if (event.target.classList && event.target.classList.contains("lego-extra")) {
+    const item = legoItems(state.store)[Number(event.target.dataset.index)];
+    if (!item) return;
+    const previous = legoPick(item.name);
+    state.legoPicks = {
+      ...state.legoPicks,
+      [item.name]: { choice: previous.choice || "more", extra: event.target.value },
+    };
+    const live = document.getElementById("legoLive" + event.target.dataset.index);
+    if (live) live.textContent = exprLive(event.target.value);
+    const save = document.querySelector('[data-action="save-lego"]');
+    if (save) save.disabled = !legoCanSave();
+    return;
+  }
   if (event.target.id === "countExpr") {
     state.loose = event.target.value;
     const fig = document.getElementById("exprFigure");

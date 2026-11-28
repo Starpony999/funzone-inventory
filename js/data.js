@@ -996,6 +996,18 @@ export function getItems(store) {
   return storeItems(store).map((item) => ({ ...item }));
 }
 
+// Every set on this store's list whose name contains "lego".
+// Sorted by the number in the name, then the name.
+export function legoItems(store) {
+  const numberIn = (name) => {
+    const match = String(name || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
+    return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+  };
+  return getItems(store)
+    .filter((item) => /lego/i.test(item.name))
+    .sort((a, b) => numberIn(a.name) - numberIn(b.name) || a.name.localeCompare(b.name));
+}
+
 // Words of a query, with case and punctuation (including parentheses) removed.
 // "army men (2in)" and "army men 2in" are the same three words.
 function queryTokens(query) {

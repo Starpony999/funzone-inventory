@@ -650,6 +650,56 @@ try {
   await see(extra, "Break Room");
   assert.match(await text(extra), /WPR · Front/);
 
+  const legoContext = await browser.createBrowserContext();
+  const legoPage = await legoContext.newPage();
+  legoPage.on("pageerror", (err) => errors.push("lego: " + String(err)));
+  await legoPage.evaluateOnNewDocument(() => {
+    try {
+      localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+        WPR: {
+          tab: "WPR - Nov 2026",
+          fetchedAt: Date.now(),
+          items: [
+            { name: "Lego 13,000", tickets: 13000 },
+            { name: "Dum Dum Pops", tickets: 20 },
+            { name: "Lego 8,000", tickets: 8000 },
+          ],
+        },
+      }));
+    } catch {
+      // about:blank has no storage. The real page still gets the list.
+    }
+  });
+  await legoPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await legoPage.goto(base, { waitUntil: "networkidle0" });
+  await click(legoPage, '[data-action="store"][data-store="WPR"]');
+  await click(legoPage, '[data-action="section"][data-section="Front"]');
+  await see(legoPage, "Legos");
+  await legoPage.click("#typed", { clickCount: 3 });
+  await legoPage.type("#typed", "lego");
+  await see(legoPage, "count every set");
+  await click(legoPage, '[data-action="open-lego"]');
+  await see(legoPage, "Lego 8,000");
+  await see(legoPage, "8,000 tickets");
+  await see(legoPage, "Lego 13,000");
+  assert.equal((await text(legoPage)).includes("Dum Dum Pops"), false);
+  await click(legoPage, '[data-action="lego-pick"][data-index="0"][data-choice="1"]');
+  await click(legoPage, '[data-action="lego-pick"][data-index="1"][data-choice="more"]');
+  await legoPage.type(".lego-extra", "3 x 2");
+  await see(legoPage, "= 6");
+  await legoPage.screenshot({ path: `${outDir}/33-legos.png` });
+  await click(legoPage, '[data-action="save-lego"]');
+  await see(legoPage, "Saved");
+  await see(legoPage, "1 pcs");
+  await see(legoPage, "6 pcs");
+  await click(legoPage, '[data-action="scan-next"]');
+  await click(legoPage, '[data-action="open-lego"]');
+  await click(legoPage, '[data-action="lego-pick"][data-index="0"][data-choice="2"]');
+  await click(legoPage, '[data-action="save-lego"]');
+  await see(legoPage, "already counted in Front");
+  await click(legoPage, '[data-action="lego-add"]');
+  await see(legoPage, "Saved");
+
   assert.deepEqual(errors, []);
   console.log("browser flow ok");
   console.log("screenshots", outDir);

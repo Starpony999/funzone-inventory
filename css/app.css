@@ -550,6 +550,35 @@ input[type="text"], input[type="search"], input[type="url"], input[type="passwor
   padding: 20px;
   box-shadow: var(--shadow);
 }
+.lego-open { margin-top: 12px; }
+.lego-list { display: flex; flex-direction: column; gap: 14px; }
+.lego-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.lego-name { font-size: 18px; font-weight: 650; line-height: 24px; }
+.lego-dots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.lego-dot {
+  min-height: 56px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--elevated);
+  font-size: 18px;
+  font-weight: 650;
+}
+.lego-dot.on {
+  background: var(--accent-subtle);
+  border-color: var(--focus);
+}
+.lego-extra {
+  margin-top: 10px;
+  text-align: center;
+}
 .dialog h2 { font-size: 20px; line-height: 26px; margin: 0; }
 .dialog .stack { margin-top: 16px; }
 .dialog .btn.quiet { width: 100%; min-height: 52px; }

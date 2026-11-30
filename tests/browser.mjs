@@ -723,6 +723,11 @@ try {
   await click(legoPage, '[data-action="open-group"][data-group="squish"]');
   await see(legoPage, "Squishmallow 8in Dog");
   assert.equal((await text(legoPage)).includes("2,000 Plush"), false);
+  await click(legoPage, '[data-action="group-plus"]');
+  assert.equal(await legoPage.$eval("[data-counter]", (el) => el.textContent.trim()), "1");
+  await click(legoPage, '[data-action="group-minus"]');
+  assert.equal(await legoPage.$eval("[data-counter]", (el) => el.textContent.trim()), "0");
+  assert.equal(await legoPage.$eval('[data-action="group-minus"]', (el) => el.disabled), true);
   await click(legoPage, '[data-action="back"]');
   await click(legoPage, '[data-action="open-group"][data-group="plush"]');
   await see(legoPage, "2,000 Plush");

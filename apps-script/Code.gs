@@ -285,7 +285,8 @@ function getCatalog_(body) {
     binItems: readBinItems_(),
     packSizes: readPackSizes_(),
     containers: readContainers_(),
-    backContainers: readBackContainers_()
+    backContainers: readBackContainers_(),
+    quickGroups: readQuickGroups_()
   };
 }
 
@@ -327,6 +328,97 @@ function positiveCount_(value) {
 
 function collapsedName_(value) {
   return String(value || "").replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ").toLowerCase();
+}
+
+// Quick Count Groups tab on the barcodes spreadsheet.
+// Cassidy edits this tab to add a button. Missing tab is created with the
+// five groups the app started with.
+function readQuickGroups_() {
+  var ss;
+  try { ss = barcodesBook_(); } catch (err) { return []; }
+  var sheet = ss.getSheetByName("Quick Count Groups");
+  if (!sheet) sheet = createQuickGroups_(ss);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getValues();
+  var order = [];
+  var map = {};
+  for (var i = 0; i < values.length; i++) {
+    var label = String(values[i][0] || "").replace(/^\s+|\s+$/g, "");
+    if (!label) continue;
+    var key = label.toLowerCase();
+    var style = /counter/i.test(String(values[i][1] || "")) ? "counter" : "circles";
+    var store = String(values[i][4] || "Both").replace(/^\s+|\s+$/g, "").toUpperCase();
+    if (store !== "WPR" && store !== "CPR") store = "Both";
+    if (!map[key]) {
+      map[key] = {
+        id: slugGroup_(label),
+        label: label,
+        style: style,
+        keywords: [],
+        excludeWords: [],
+        names: [],
+        store: store,
+        noun: "item",
+        nouns: "items",
+        side: "count"
+      };
+      order.push(map[key]);
+    }
+    appendWords_(map[key].keywords, splitWords_(values[i][2], ","));
+    appendWords_(map[key].excludeWords, splitWords_(values[i][3], ","));
+    appendWords_(map[key].names, splitWords_(values[i][5], ";"));
+  }
+  return order;
+}
+
+function createQuickGroups_(ss) {
+  var sheet = ss.insertSheet("Quick Count Groups");
+  var rows = [
+    ["Group", "Style", "Match words", "Exclude words", "Store", "Also include", "Notes"],
+    ["Legos", "Circles", "lego", "", "Both", "", "Style is Circles (tap 0, 1, 2, or 3+) or Counter (minus and plus). Match words and Exclude words are pieces of the product name, separated by commas. Store is WPR, CPR, or Both. Also include is extra product names separated by semicolons, for a name that does not contain the match words."],
+    ["Monopoly", "Circles", "monopoly", "", "Both", "", "Same circles as Legos."],
+    ["Squishmallows", "Counter", "squishmallow", "", "Both", "", "Minus and plus. The number starts at 0, or at how many are already counted in this section. Minus stops at 0."],
+    ["Melissa & Doug Animals", "Circles", "melissa, m&d, m & d", "dress-up shoes, rug", "Both", "", "Circles. The shoes and the rug are left out because they are not animals."],
+    ["Plush", "Counter", "plush", "squishmallow, melissa, m&d, m & d", "Both", "", "Minus and plus. Squishmallows and Melissa & Doug are left out so an item is only on one list."]
+  ];
+  sheet.getRange(1, 1, rows.length, 7).setValues(rows);
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, 7).setFontWeight("bold");
+  sheet.setColumnWidth(1, 220);
+  sheet.setColumnWidth(2, 110);
+  sheet.setColumnWidth(3, 240);
+  sheet.setColumnWidth(4, 280);
+  sheet.setColumnWidth(5, 90);
+  sheet.setColumnWidth(6, 220);
+  sheet.setColumnWidth(7, 420);
+  sheet.getRange(1, 2).setNote("Type Circles or Counter. Circles are 0, 1, 2, and 3+. Counter is a minus button, the number, and a plus button.");
+  return sheet;
+}
+
+function splitWords_(value, separator) {
+  var text = String(value || "");
+  var parts = text.split(separator);
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var word = parts[i].replace(/^\s+|\s+$/g, "");
+    if (word) out.push(word);
+  }
+  return out;
+}
+
+function appendWords_(dest, words) {
+  for (var i = 0; i < words.length; i++) {
+    var found = false;
+    for (var j = 0; j < dest.length; j++) {
+      if (dest[j].toLowerCase() === words[i].toLowerCase()) { found = true; break; }
+    }
+    if (!found) dest.push(words[i]);
+  }
+}
+
+function slugGroup_(label) {
+  var slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return slug || "group";
 }
 
 // Bin Items tab on the barcodes spreadsheet. Missing tab means no bins.

@@ -17,6 +17,7 @@ import {
   legoItems,
   groupItems,
   groupForQuery,
+  groupsForStore,
   getPack,
   getPackSize,
   getPendingSheetRows,
@@ -220,6 +221,25 @@ describe("catalog and barcodes", { concurrency: false }, () => {
       "Melissa & Doug Elephant",
     ]);
     assert.deepEqual(groupItems("WPR", "plush").map((item) => item.name), ["2,000 Plush"]);
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Nov 2026",
+        fetchedAt: Date.now(),
+        items: [
+          { name: "Lego 13,000", tickets: 13000 },
+          { name: "Lego 8,000", tickets: 8000 },
+          { name: "Dum Dum Pops", tickets: 20 },
+        ],
+      },
+    }));
+    localStorage.setItem("fz-quick-groups", JSON.stringify([
+      { id: "toys", label: "Toys", style: "counter", keywords: ["lego"], excludeWords: [], names: ["Dum Dum Pops"], store: "WPR" },
+    ]));
+    reloadLocalData();
+    assert.deepEqual(groupsForStore("WPR").map((group) => group.label), ["Toys"]);
+    assert.equal(groupsForStore("CPR").length, 0);
+    assert.equal(groupsForStore("WPR")[0].style, "counter");
+    assert.deepEqual(groupItems("WPR", "toys").map((item) => item.name), ["Lego 8,000", "Lego 13,000", "Dum Dum Pops"]);
     resetLocalData();
     assert.equal(frontNet(120, 50), 70);
     assert.equal(frontNet(30, 50), -20);

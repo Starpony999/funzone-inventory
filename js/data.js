@@ -129,6 +129,7 @@ const KEYS = {
   backContainers: "fz-back-containers",
   lastContainer: "fz-last-container",
   barcodeLinks: "fz-barcode-links",
+  quickGroups: "fz-quick-groups",
 };
 
 const mem = {
@@ -145,6 +146,7 @@ const mem = {
   containers: null,
   backContainers: null,
   links: null,
+  quickGroups: null,
 };
 
 const ZERO_AMOUNT = { pieces: 0, ounces: 0, quarters: 0 };
@@ -718,6 +720,7 @@ async function refreshStoreNow(store) {
     if (Array.isArray(data.packSizes)) applyPackSizes(data.packSizes);
     if (Array.isArray(data.containers)) applyContainers(data.containers);
     if (Array.isArray(data.backContainers)) applyBackContainers(data.backContainers);
+    if (Array.isArray(data.quickGroups)) applyQuickGroups(data.quickGroups);
     setSheetStatus({ error: "", message: "", tab: data.tab || "", okAt: Date.now() });
     queueUnsynced();
     await whenSheetIdle();
@@ -996,37 +999,95 @@ export function getItems(store) {
   return storeItems(store).map((item) => ({ ...item }));
 }
 
-// A quick-count group is a label plus one or more words that appear in the item name.
-// excludeGroups drops anything that already belongs to those groups.
-// skip drops names that match the word but are not part of the count.
-// Add another line here to get a button, a search match, and the same count screen.
+// Built-in groups used until the Quick Count Groups tab has been loaded.
+// Match words and exclude words are pieces of the product name.
+// The sheet replaces this list after a reload.
 export const COUNT_GROUPS = [
-  { id: "lego", label: "Legos", keyword: "lego", noun: "set", nouns: "sets", side: "count the sets" },
-  { id: "monopoly", label: "Monopoly", keyword: "monopoly", noun: "game", nouns: "games", side: "count the games" },
-  { id: "squish", label: "Squishmallows", keyword: "squishmallow", noun: "squishmallow", nouns: "squishmallows", side: "count them" },
+  { id: "lego", label: "Legos", keyword: "lego", style: "circles", noun: "set", nouns: "sets", side: "count the sets", store: "Both" },
+  { id: "monopoly", label: "Monopoly", keyword: "monopoly", style: "circles", noun: "game", nouns: "games", side: "count the games", store: "Both" },
+  { id: "squish", label: "Squishmallows", keyword: "squishmallow", style: "counter", noun: "squishmallow", nouns: "squishmallows", side: "count them", store: "Both" },
   {
     id: "melissa",
     label: "Melissa & Doug Animals",
     keywords: ["melissa", "m&d", "m & d"],
+    style: "circles",
     noun: "animal",
     nouns: "animals",
     side: "count the animals",
+    store: "Both",
     // The sheet also has Melissa & Doug dress-up shoes and a rug. Those are not animals.
-    skip: [/dress-?up shoes/i, /\brug\b/i],
+    excludeWords: ["dress-up shoes", "rug"],
   },
   {
     id: "plush",
     label: "Plush",
     keyword: "plush",
+    style: "counter",
     noun: "plush",
     nouns: "plush",
     side: "count them",
-    excludeGroups: ["squish", "melissa"],
+    store: "Both",
+    excludeWords: ["squishmallow", "melissa", "m&d", "m & d"],
   },
 ];
 
+function readQuickGroups() {
+  if (mem.quickGroups == null) {
+    const saved = readJSON(KEYS.quickGroups, null);
+    mem.quickGroups = Array.isArray(saved) ? saved : null;
+  }
+  return mem.quickGroups;
+}
+
+function applyQuickGroups(rows) {
+  mem.quickGroups = Array.isArray(rows) ? rows.map(normalizeQuickGroup).filter(Boolean) : [];
+  writeJSON(KEYS.quickGroups, mem.quickGroups);
+}
+
+function sourceGroups() {
+  const saved = readQuickGroups();
+  return saved && saved.length ? saved : COUNT_GROUPS;
+}
+
+function slugGroup(label) {
+  const slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return slug || "group";
+}
+
+function normalizeQuickGroup(row) {
+  if (!row || typeof row !== "object") return null;
+  const label = String(row.label || row.group || "").trim();
+  if (!label) return null;
+  const style = /counter/i.test(String(row.style || "")) ? "counter" : "circles";
+  const store = String(row.store || "Both").trim().toUpperCase();
+  return {
+    id: String(row.id || slugGroup(label)),
+    label,
+    style,
+    keywords: splitList(row.keywords || row.keyword),
+    excludeWords: splitList(row.excludeWords),
+    names: splitList(row.names, ";"),
+    store: store === "WPR" || store === "CPR" ? store : "Both",
+    noun: row.noun || "item",
+    nouns: row.nouns || "items",
+    side: row.side || "count",
+  };
+}
+
+function splitList(value, separator = ",") {
+  const raw = Array.isArray(value) ? value.join(separator) : String(value || "");
+  return raw.split(separator).map((part) => part.trim()).filter(Boolean);
+}
+
+export function groupsForStore(store) {
+  return sourceGroups().filter((group) => {
+    const where = String(group.store || "Both").toUpperCase();
+    return where === "BOTH" || where === store;
+  });
+}
+
 export function groupById(id) {
-  return COUNT_GROUPS.find((group) => group.id === id) || null;
+  return sourceGroups().find((group) => group.id === id) || null;
 }
 
 function groupKeywords(group) {
@@ -1034,17 +1095,26 @@ function groupKeywords(group) {
   return list.map((word) => String(word).toLowerCase());
 }
 
+function looseGroupName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 function nameMatchesGroup(name, group) {
-  const text = String(name || "").toLowerCase();
-  if (!groupKeywords(group).some((word) => word && text.includes(word))) return false;
-  return !(group.skip || []).some((pattern) => pattern.test(String(name || "")));
+  const text = looseGroupName(name);
+  const keywords = groupKeywords(group);
+  const names = (group.names || []).map(looseGroupName);
+  const hit = keywords.some((word) => word && text.includes(word)) || names.some((wanted) => wanted && wanted === text);
+  if (!hit) return false;
+  const excluded = (group.excludeWords || []).map(looseGroupName);
+  return !excluded.some((word) => word && text.includes(word));
 }
 
 // "lego", "legos", and "Legos" open the Lego group. The label and each keyword match.
-export function groupForQuery(query) {
+export function groupForQuery(query, store) {
   const text = String(query || "").trim().toLowerCase();
   if (!text) return null;
-  return COUNT_GROUPS.find((group) => {
+  const groups = store ? groupsForStore(store) : sourceGroups();
+  return groups.find((group) => {
     if (text === group.label.toLowerCase()) return true;
     return groupKeywords(group).some((word) => text === word || text === word + "s");
   }) || null;
@@ -1756,6 +1826,7 @@ export function resetLocalData() {
   mem.containers = [];
   mem.backContainers = [];
   mem.links = [];
+  mem.quickGroups = null;
   writeJSON(KEYS.learned, mem.learned);
   writeJSON(KEYS.session, mem.session);
   writeJSON(KEYS.packs, mem.packs);
@@ -1773,6 +1844,11 @@ export function resetLocalData() {
   writeJSON(KEYS.backContainers, []);
   writeJSON(KEYS.barcodeLinks, []);
   writeJSON(KEYS.lastContainer, {});
+  try {
+    globalThis.localStorage?.removeItem(KEYS.quickGroups);
+  } catch {
+    // ignore
+  }
   try {
     globalThis.localStorage?.removeItem(KEYS.barcodes);
   } catch {
@@ -1795,4 +1871,5 @@ export function reloadLocalData() {
   mem.containers = null;
   mem.backContainers = null;
   mem.links = null;
+  mem.quickGroups = null;
 }

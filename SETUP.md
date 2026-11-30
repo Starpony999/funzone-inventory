@@ -187,6 +187,21 @@ Paste `apps-script/Code.gs` and deploy a **New version** before staff use these.
 
 **New month tabs.** A new month tab is inserted at the front of the workbook. The same columns are cleared as before: F, G, J, K, L, and U. Columns I and T, and every other column, stay.
 
+## Quick count groups
+
+Paste `apps-script/Code.gs` and deploy a **New version** so the phone can read this tab. The link and PIN stay the same.
+
+On the barcodes spreadsheet, the tab **Quick Count Groups** lists the buttons under search: Legos, Monopoly, Squishmallows, Melissa & Doug Animals, and Plush. To add another button, type a new row.
+
+- **Group** is the button name.
+- **Style** is `Circles` (0, 1, 2, 3+) or `Counter` (minus, the number, plus).
+- **Match words** are pieces of the product name, separated by commas. `lego` matches every Lego.
+- **Exclude words** leave a product out when its name contains one of those words.
+- **Store** is `WPR`, `CPR`, or `Both`.
+- **Also include** is extra product names, separated by semicolons, when the name does not contain the match words.
+
+Squishmallows and Plush use Counter. The others use Circles. Plush leaves out Squishmallows and Melissa & Doug so a product is only on one list.
+
 ## When you change the script later
 
 1. Apps Script → **Deploy** → **Manage deployments**.

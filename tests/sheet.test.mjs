@@ -505,5 +505,9 @@ describe("bin item sheet", () => {
     assert.match(src, /getSheetByName\("Pack Sizes"\)/);
     assert.match(src, /packSizes: readPackSizes_\(\)/);
     assert.match(src, /action === "savePackSize"/);
+    assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
+    assert.match(src, /quickGroups: readQuickGroups_\(\)/);
+    assert.match(src, /"Squishmallows", "Counter"/);
+    assert.match(src, /"Plush", "Counter"/);
   });
 });

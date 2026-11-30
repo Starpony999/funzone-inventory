@@ -20,7 +20,7 @@ import {
   getBarcodeLinks,
   getConnection,
   getItems,
-  COUNT_GROUPS,
+  groupsForStore,
   groupById,
   groupForQuery,
   groupItems,
@@ -430,20 +430,44 @@ function scanScreen() {
         <button class="btn quiet" data-action="lookup">Look up</button>
       </div>
       <div id="suggest" class="suggest"></div>
-      <div class="group-buttons">${COUNT_GROUPS.map((group) => `
-        <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}"><span>${esc(group.label)}</span><span class="side">${esc(group.side)}</span></button>`).join("")}</div>
+      <div class="group-buttons">${groupsForStore(state.store).map((group) => `
+        <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}"><span>${esc(group.label)}</span><span class="side">${esc(group.side || "count")}</span></button>`).join("")}</div>
     </div>
     ${sessionList()}`;
 }
 
+function bumpCounter(index, delta) {
+  const group = currentGroup();
+  const item = group ? groupItems(state.store, group)[index] : null;
+  if (!item) return;
+  const next = Math.max(0, counterCount(item) + delta);
+  state.groupPicks = { ...state.groupPicks, [item.name]: { count: next } };
+  const num = document.querySelector(`[data-counter="${index}"]`);
+  if (num) num.textContent = formatNumber(next);
+  const minus = document.querySelector(`[data-action="group-minus"][data-index="${index}"]`);
+  if (minus) minus.disabled = next <= 0;
+  const save = document.querySelector('[data-action="save-group"]');
+  if (save) save.disabled = !groupCanSave();
+}
+
+function sectionTotal(name) {
+  return countsInSection(name).reduce((sum, entry) => sum + (pieces(entry) || 0), 0);
+}
+
 function openGroup(id) {
-  const group = groupById(id) || groupForQuery(id);
+  const group = groupById(id) || groupForQuery(id, state.store);
   if (!group) return;
   state.groupId = group.id;
   state.typed = "";
-  state.groupPicks = {};
   state.groupConfirm = false;
   state.menuOpen = false;
+  const picks = {};
+  if (group.style === "counter") {
+    for (const item of groupItems(state.store, group)) {
+      picks[item.name] = { count: Math.max(0, sectionTotal(item.name)) };
+    }
+  }
+  state.groupPicks = picks;
   state.screen = "group";
   render();
 }
@@ -466,10 +490,23 @@ function groupRowResult(pick) {
   return { count: parsed.value };
 }
 
+function counterCount(item) {
+  const pick = state.groupPicks[item.name];
+  if (pick && Number.isFinite(Number(pick.count))) return Math.max(0, Number(pick.count));
+  return Math.max(0, sectionTotal(item.name));
+}
+
 function groupRows() {
   const group = currentGroup();
   if (!group) return [];
-  return groupItems(state.store, group).map((item) => ({ item, ...groupRowResult(groupPick(item.name)) }));
+  return groupItems(state.store, group).map((item) => {
+    if (group.style === "counter") {
+      const count = counterCount(item);
+      if (count === Math.max(0, sectionTotal(item.name))) return { item, untouched: true, count };
+      return { item, count };
+    }
+    return { item, ...groupRowResult(groupPick(item.name)) };
+  });
 }
 
 function groupCanSave() {
@@ -484,31 +521,50 @@ function groupScreen() {
   const items = groupItems(state.store, group);
   const rows = items.length
     ? items.map((item, index) => {
-      const pick = groupPick(item.name);
-      const choice = (value, label) => `
-        <button type="button" class="group-dot ${pick.choice === value ? "on" : ""}" data-action="group-pick" data-index="${index}" data-choice="${value}" role="radio" aria-checked="${pick.choice === value ? "true" : "false"}">${label}</button>`;
-      const extra = pick.choice === "more"
-        ? `<input class="group-extra" data-index="${index}" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="How many? 3 x 2" value="${esc(pick.extra)}">
-           <p class="math" id="groupLive${index}">${esc(exprLive(pick.extra))}</p>`
-        : "";
       const price = item.tickets == null ? "" : `<div class="small">${esc(formatTickets(item.tickets))}</div>`;
+      const controls = group.style === "counter" ? counterControls(item, index) : circleControls(item, index);
       return `
         <article class="group-row">
           <div class="group-name">${esc(item.name)}</div>
           ${price}
-          <div class="group-dots" role="radiogroup" aria-label="${esc(item.name)}">
-            ${choice("0", "0")}${choice("1", "1")}${choice("2", "2")}${choice("more", "3+")}
-          </div>
-          ${extra}
+          ${controls}
         </article>`;
     }).join("")
     : `<p class="sub">No ${esc(group.label)} items are on this store's list.</p>`;
+  const hint = group.style === "counter"
+    ? "Use minus and plus. The number starts at what is already counted in this section, and minus stops at 0."
+    : `How many of each ${group.noun} are in ${state.section || "this section"}? Leave one alone if you are not counting it.`;
   return `
     ${backButton("Back")}
     <h1>${esc(group.label)}</h1>
-    <p class="sub">How many of each ${esc(group.noun)} are in ${esc(state.section || "this section")}? Leave one alone if you are not counting it.</p>
+    <p class="sub">${esc(hint)}</p>
     <div class="group-list">${rows}</div>
     <button class="btn primary save" data-action="save-group" ${groupCanSave() ? "" : "disabled"}>Save ${esc(group.label)}</button>`;
+}
+
+function circleControls(item, index) {
+  const pick = groupPick(item.name);
+  const choice = (value, label) => `
+    <button type="button" class="group-dot ${pick.choice === value ? "on" : ""}" data-action="group-pick" data-index="${index}" data-choice="${value}" role="radio" aria-checked="${pick.choice === value ? "true" : "false"}">${label}</button>`;
+  const extra = pick.choice === "more"
+    ? `<input class="group-extra" data-index="${index}" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="How many? 3 x 2" value="${esc(pick.extra)}">
+       <p class="math" id="groupLive${index}">${esc(exprLive(pick.extra))}</p>`
+    : "";
+  return `
+    <div class="group-dots" role="radiogroup" aria-label="${esc(item.name)}">
+      ${choice("0", "0")}${choice("1", "1")}${choice("2", "2")}${choice("more", "3+")}
+    </div>
+    ${extra}`;
+}
+
+function counterControls(item, index) {
+  const count = counterCount(item);
+  return `
+    <div class="counter" aria-label="${esc(item.name)}">
+      <button type="button" class="counter-btn" data-action="group-minus" data-index="${index}" aria-label="Fewer" ${count <= 0 ? "disabled" : ""}>−</button>
+      <div class="counter-num" data-counter="${index}">${esc(formatNumber(count))}</div>
+      <button type="button" class="counter-btn" data-action="group-plus" data-index="${index}" aria-label="More">+</button>
+    </div>`;
 }
 
 function groupDialog() {
@@ -542,6 +598,11 @@ function countsInSection(name) {
 
 function saveGroup() {
   if (!groupCanSave()) return;
+  const group = currentGroup();
+  if (group && group.style === "counter") {
+    commitGroup("set");
+    return;
+  }
   const chosen = groupRows().filter((row) => !row.untouched && !row.invalid);
   const already = chosen.some((row) => countsInSection(row.item.name).length);
   if (already) {
@@ -557,7 +618,8 @@ function commitGroup(mode) {
   let last = null;
   for (const row of chosen) {
     const earlier = countsInSection(row.item.name);
-    if (row.count === 0 && (mode === "add" || earlier.length === 0)) continue;
+    const replace = mode === "replace" || (mode === "set" && earlier.length > 0);
+    if (row.count === 0 && !replace) continue;
     last = saveCount({
       store: state.store,
       section: state.section,
@@ -568,7 +630,7 @@ function commitGroup(mode) {
       kind: "count",
       count: row.count,
       loose: row.count,
-    }, mode === "replace" ? earlier.map((entry) => entry.id) : []);
+    }, replace ? earlier.map((entry) => entry.id) : []);
   }
   state.entries = getCounts();
   state.lastSaved = last ? last.id : null;
@@ -1270,7 +1332,7 @@ function paintSuggestions() {
     box.innerHTML = "";
     return;
   }
-  const matched = groupForQuery(query);
+  const matched = groupForQuery(query, state.store);
   const groupButton = matched
     ? `<button type="button" class="btn" data-action="open-group" data-group="${esc(matched.id)}"><span>${esc(matched.label)}</span><span class="side">${esc(matched.side)}</span></button>`
     : "";
@@ -1302,7 +1364,7 @@ function selectKnownItem(item) {
 function submitSearch() {
   const typed = state.typed.trim();
   if (!typed || !state.store) return;
-  if (groupForQuery(typed)) {
+  if (groupForQuery(typed, state.store)) {
     openGroup(typed);
     return;
   }
@@ -1952,6 +2014,12 @@ function onClick(event) {
       break;
     case "open-group":
       openGroup(button.dataset.group);
+      break;
+    case "group-plus":
+      bumpCounter(Number(button.dataset.index), 1);
+      break;
+    case "group-minus":
+      bumpCounter(Number(button.dataset.index), -1);
       break;
     case "group-pick": {
       const index = Number(button.dataset.index);

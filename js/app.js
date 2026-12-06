@@ -273,8 +273,41 @@ function shell() {
     ${header()}
     ${linkToastHtml()}
     ${body()}
+    ${sidebar()}
     ${dialog()}
   `;
+}
+
+function sidebar() {
+  const flags = getTesting();
+  const stores = STORES.map((store) => `
+    <button type="button" class="seg ${state.store === store.id ? "on" : ""}" data-action="store" data-store="${store.id}">${esc(store.id)}</button>`).join("");
+  const sections = SECTIONS.map((section) => `
+    <button type="button" class="seg ${state.section === section ? "on" : ""}" data-action="section" data-section="${esc(section)}">${esc(section)}</button>`).join("");
+  return `
+    <aside class="sidebar">
+      <div class="side-brand">
+        <img src="apple-touch-icon.png?v=2" alt="" width="52" height="52">
+        <div>Fun Zone<br>Inventory</div>
+      </div>
+      <div class="side-label">Store</div>
+      <div class="seg-row">${stores}</div>
+      <div class="side-label">Section</div>
+      <div class="seg-row">${sections}</div>
+      <div class="side-links">
+        <div class="side-label">Menu</div>
+        ${state.section ? `<button class="btn link" data-action="change-section">Change section</button>` : ""}
+        ${state.store ? `<button class="btn link" data-action="change-store">Change store</button>` : ""}
+        ${state.entries.length ? `<button class="btn link danger" data-action="clear-session">Start a new session</button>` : ""}
+        ${state.store ? `<button class="btn link" data-action="recent-links">Recent barcode links</button>` : ""}
+        ${state.store ? `<button class="btn link" data-action="reload-sheet">Reload from sheet</button>` : ""}
+        <button class="btn link" data-action="sheet-settings">Sheet connection</button>
+        <div class="menu-label">Testing mode</div>
+        ${testingSwitch("skipCounts", "Don't save counts", flags.skipCounts)}
+        ${testingSwitch("skipBarcodes", "Don't save barcodes", flags.skipBarcodes)}
+        ${testingSwitch("skipItems", "Don't save new items", flags.skipItems)}
+      </div>
+    </aside>`;
 }
 
 function testingSwitch(flag, label, on) {
@@ -402,36 +435,54 @@ function scanScreen() {
     ? ""
     : `<p class="block-warn">The camera only works on a secure page (https). Search by name or barcode instead.</p>`;
   const stripes = BARS.map((width) => `<i style="width:${width * 2}px"></i>`).join("");
+  const groups = groupsForStore(state.store).map((group) => {
+    const chip = group.style === "counter" ? "+ / − counter" : "Tap circles";
+    return `
+      <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}">
+        <span class="group-copy"><span>${esc(group.label)}</span><span class="side">${esc(group.side || "count")}</span></span>
+        <span class="group-chip">${chip}</span>
+      </button>`;
+  }).join("");
   return `
-    <div class="finder" id="finder">
-      <div class="stripes" aria-hidden="true">${stripes}</div>
-      <p class="muted">Point the camera at the barcode on the box.</p>
-      <button class="btn primary" data-action="start-camera">Scan with camera</button>
-    </div>
-    <div id="camWrap" class="cam" hidden>
-      <video id="video" playsinline muted autoplay></video>
-      <div class="guide"></div>
-      <div class="cam-tools">
-        <button type="button" id="torchBtn" class="cam-tool" hidden aria-pressed="false">Light</button>
-        <label class="cam-zoom">Zoom
-          <input id="zoomRange" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom">
-        </label>
+    <div class="scan-home">
+      <div class="finder" id="finder">
+        <div class="stripes" aria-hidden="true">${stripes}</div>
+        <p class="muted">Point the camera at the barcode on the box.</p>
+        <button class="btn primary" data-action="start-camera">Scan with camera</button>
       </div>
-      <div id="flash"></div>
-      <div id="camMsg">Fill the box with the barcode</div>
-    </div>
-    <button id="stopBtn" class="btn" data-action="stop-camera" hidden>Stop camera</button>
-    <p id="engine" class="engine"></p>
-    ${secure}
-    <div style="margin-top:18px">
-      <div class="small" style="margin-bottom:6px">Or search by name or barcode</div>
-      <div class="row">
-        <input id="typed" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Name or barcode" value="${esc(state.typed)}">
-        <button class="btn quiet" data-action="lookup">Look up</button>
+      <div class="cam-slot">
+        <div id="camWrap" class="cam" hidden>
+          <video id="video" playsinline muted autoplay></video>
+          <div class="guide"></div>
+          <div class="cam-tools">
+            <button type="button" id="torchBtn" class="cam-tool" hidden aria-pressed="false">Light</button>
+            <label class="cam-zoom">Zoom
+              <input id="zoomRange" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom">
+            </label>
+          </div>
+          <div id="flash"></div>
+          <div id="camMsg">Fill the box with the barcode</div>
+        </div>
+        <button id="stopBtn" class="btn" data-action="stop-camera" hidden>Stop camera</button>
+        <p id="engine" class="engine"></p>
+        ${secure}
       </div>
-      <div id="suggest" class="suggest"></div>
-      <div class="group-buttons">${groupsForStore(state.store).map((group) => `
-        <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}"><span>${esc(group.label)}</span><span class="side">${esc(group.side || "count")}</span></button>`).join("")}</div>
+      <div class="search-block">
+        <div class="search-label">Or search by name or barcode</div>
+        <div class="row search-row">
+          <input id="typed" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Name or barcode" value="${esc(state.typed)}">
+          <button class="btn primary lookup" data-action="lookup">Look up</button>
+        </div>
+        <div id="suggest" class="suggest"></div>
+      </div>
+    </div>
+    <h2 class="quick-head">Quick count</h2>
+    <div class="group-buttons">${groups}
+      <div class="group-add">
+        <div class="group-add-plus" aria-hidden="true">+</div>
+        <div class="group-add-title">Add a group</div>
+        <p>Add a row in the Quick Count Groups sheet, then Reload from sheet.</p>
+      </div>
     </div>
     ${sessionList()}`;
 }
@@ -1115,7 +1166,7 @@ function savedScreen() {
     : "";
   const undo = last ? `<button class="btn quiet" data-action="undo">Undo</button>` : "";
   return `
-    <div class="center" style="padding:18px 0 8px">
+    <div class="center saved-screen" style="padding:18px 0 8px">
       <div class="check" aria-hidden="true">✓</div>
       <h1 class="center">${headline}</h1>
       ${detail}

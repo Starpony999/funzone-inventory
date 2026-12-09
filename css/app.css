@@ -60,6 +60,19 @@ body {
   background-position: center center;
 }
 
+/* Solid band behind the clock in the home-screen app. Height is only the
+   top safe area, so on a desktop this is zero and the page looks the same. */
+.status-bar {
+  position: fixed;
+  z-index: 6;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: #735283;
+  pointer-events: none;
+}
+
 @media (min-width: 701px) and (orientation: landscape) {
   .bg {
     background-image: url("../images/fzia-background.webp");
@@ -121,7 +134,7 @@ button:disabled { cursor: not-allowed; }
 .header {
   margin-bottom: 14px;
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top, 0px);
   z-index: 5;
   background: transparent;
   padding: 4px 0 2px;

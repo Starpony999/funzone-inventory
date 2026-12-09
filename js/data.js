@@ -28,6 +28,10 @@ export const STORES = [
 
 export const SECTIONS = ["Front", "Back", "Break Room"];
 
+// The phone expects at least this Apps Script. Older deployments omit
+// quickGroups, so Reload from sheet cannot see Cassidy's group edits.
+export const EXPECTED_SCRIPT_VERSION = 2;
+
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
   { q: 2, word: "Half" },
@@ -372,12 +376,27 @@ export function saveConnection({ url, pin } = {}) {
 
 export function getSheetStatus() {
   const saved = readJSON(KEYS.status, {});
+  const version = saved.scriptVersion;
   return {
     error: saved.error || "",
     message: saved.message || "",
     tab: saved.tab || "",
     okAt: saved.okAt || null,
+    scriptVersion: version == null || version === "" ? null : Number(version),
   };
+}
+
+// A reply with no scriptVersion is an older deployment. A failed request
+// that never reached the script does not change what we already know.
+export function recordScriptVersion(data) {
+  if (!data || typeof data !== "object") return getSheetStatus().scriptVersion;
+  if (Object.prototype.hasOwnProperty.call(data, "scriptVersion")) {
+    const version = Number(data.scriptVersion);
+    setSheetStatus({ scriptVersion: Number.isFinite(version) ? version : 0 });
+  } else if (data.ok !== false) {
+    setSheetStatus({ scriptVersion: 0 });
+  }
+  return getSheetStatus().scriptVersion;
 }
 
 function setSheetStatus(partial) {
@@ -453,6 +472,7 @@ async function sheetRequest(action, body) {
       throw err;
     }
   }
+  recordScriptVersion(data);
   if (!data || data.ok === false) {
     const err = new Error(data?.message || data?.error || "The sheet didn't accept that.");
     err.code = data?.error || "sheet-error";
@@ -1034,19 +1054,26 @@ export const COUNT_GROUPS = [
 function readQuickGroups() {
   if (mem.quickGroups == null) {
     const saved = readJSON(KEYS.quickGroups, null);
-    mem.quickGroups = Array.isArray(saved) ? saved : null;
+    mem.quickGroups = Array.isArray(saved) ? saved.map(normalizeQuickGroup).filter(Boolean) : null;
   }
   return mem.quickGroups;
 }
 
 function applyQuickGroups(rows) {
+  // A successful load replaces the cache even when the sheet list is empty.
   mem.quickGroups = Array.isArray(rows) ? rows.map(normalizeQuickGroup).filter(Boolean) : [];
   writeJSON(KEYS.quickGroups, mem.quickGroups);
 }
 
 function sourceGroups() {
   const saved = readQuickGroups();
-  return saved && saved.length ? saved : COUNT_GROUPS;
+  return Array.isArray(saved) ? saved : COUNT_GROUPS;
+}
+
+export async function saveQuickGroup(group) {
+  const data = await sheetRequest("saveQuickGroup", { group });
+  if (Array.isArray(data.quickGroups)) applyQuickGroups(data.quickGroups);
+  return data;
 }
 
 function slugGroup(label) {
@@ -1066,12 +1093,17 @@ function normalizeQuickGroup(row) {
     style,
     keywords: splitList(row.keywords || row.keyword),
     excludeWords: splitList(row.excludeWords),
-    names: splitList(row.names, ";"),
+    names: splitNamePieces(row.names),
     store: store === "WPR" || store === "CPR" ? store : "Both",
     noun: row.noun || "item",
     nouns: row.nouns || "items",
-    side: row.side || "count",
+    side: style === "counter" ? "minus and plus" : "tap circles",
   };
+}
+
+function splitNamePieces(value) {
+  const raw = Array.isArray(value) ? value.join(",") : String(value || "");
+  return raw.split(/[,;]+/).map((part) => part.trim()).filter(Boolean);
 }
 
 function splitList(value, separator = ",") {
@@ -1092,7 +1124,7 @@ export function groupById(id) {
 
 function groupKeywords(group) {
   const list = group.keywords || (group.keyword ? [group.keyword] : []);
-  return list.map((word) => String(word).toLowerCase());
+  return splitList(list).map((word) => word.toLowerCase());
 }
 
 function looseGroupName(value) {
@@ -1102,10 +1134,10 @@ function looseGroupName(value) {
 function nameMatchesGroup(name, group) {
   const text = looseGroupName(name);
   const keywords = groupKeywords(group);
-  const names = (group.names || []).map(looseGroupName);
-  const hit = keywords.some((word) => word && text.includes(word)) || names.some((wanted) => wanted && wanted === text);
+  const names = splitNamePieces(group.names).map(looseGroupName);
+  const hit = keywords.some((word) => word && text.includes(word)) || names.some((wanted) => wanted && text.includes(wanted));
   if (!hit) return false;
-  const excluded = (group.excludeWords || []).map(looseGroupName);
+  const excluded = splitNamePieces(group.excludeWords).map(looseGroupName);
   return !excluded.some((word) => word && text.includes(word));
 }
 

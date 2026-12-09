@@ -19,6 +19,7 @@ import {
   catalogNeedsRefresh,
   getBarcodeLinks,
   getConnection,
+  EXPECTED_SCRIPT_VERSION,
   getItems,
   groupsForStore,
   groupById,
@@ -47,6 +48,7 @@ import {
   savePackSize,
   onSheetRecovered,
   savePiecesPer10,
+  saveQuickGroup,
   savePrefs,
   setTesting,
   sheetEnabled,
@@ -112,6 +114,7 @@ const state = {
   groupId: "",
   groupPicks: {},
   groupConfirm: false,
+  groupForm: null,
   confirmClear: false,
   sheetNote: "",
   scriptUrl: "",
@@ -251,11 +254,26 @@ function sampleBanner() {
     </div>`;
 }
 
+function scriptUpdateHtml() {
+  if (!getConnection().configured) return "";
+  const version = getSheetStatus().scriptVersion;
+  if (version == null || version >= EXPECTED_SCRIPT_VERSION) return "";
+  return `
+    <div class="note script-update">
+      <strong>Your sheet script needs an update.</strong>
+      The groups on the sheet cannot load until the script is the new one.
+      Open the Apps Script project, select everything in Code.gs, and paste in the new file.
+      Then Deploy → Manage deployments → the pencil → Version: New version → Deploy.
+      The link and PIN stay the same. Come back here and tap Reload from sheet.
+    </div>`;
+}
+
 function notesHtml() {
   const note = statusNote();
   const sample = sampleBanner();
   const showNote = note.testing || !sample;
   return `
+    ${scriptUpdateHtml()}
     ${showNote ? `<p class="note${note.testing ? " testing" : ""}">${esc(note.text)}</p>` : ""}
     ${state.reloadNote ? `<p class="note">${esc(state.reloadNote)}</p>` : ""}
     ${sample}`;
@@ -376,6 +394,7 @@ function body() {
     case "back-more": return backMoreScreen();
     case "links": return linksScreen();
     case "group": return groupScreen();
+    case "group-form": return groupFormScreen();
     case "bin":
     case "bin2": return binScreen();
     case "bin2ask": return binAskScreen();
@@ -438,10 +457,13 @@ function scanScreen() {
   const groups = groupsForStore(state.store).map((group) => {
     const chip = group.style === "counter" ? "+ / − counter" : "Tap circles";
     return `
-      <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}">
-        <span class="group-copy"><span>${esc(group.label)}</span><span class="side">${esc(group.side || "count")}</span></span>
-        <span class="group-chip">${chip}</span>
-      </button>`;
+      <div class="group-tile">
+        <button class="btn group-open" data-action="open-group" data-group="${esc(group.id)}">
+          <span class="group-copy"><span>${esc(group.label)}</span><span class="side">${esc(group.side || "count")}</span></span>
+          <span class="group-chip">${chip}</span>
+        </button>
+        <button type="button" class="group-edit" data-action="edit-group" data-group="${esc(group.id)}">Edit</button>
+      </div>`;
   }).join("");
   return `
     <div class="scan-home">
@@ -478,13 +500,162 @@ function scanScreen() {
     </div>
     <h2 class="quick-head">Quick count</h2>
     <div class="group-buttons">${groups}
-      <div class="group-add">
+      <button type="button" class="group-add" data-action="add-group">
         <div class="group-add-plus" aria-hidden="true">+</div>
         <div class="group-add-title">Add a group</div>
-        <p>Add a row in the Quick Count Groups sheet, then Reload from sheet.</p>
-      </div>
+        <p>Name it here. It is saved on the Quick Count Groups sheet.</p>
+      </button>
     </div>
     ${sessionList()}`;
+}
+
+function blankGroupForm() {
+  return {
+    previousLabel: "",
+    label: "",
+    style: "counter",
+    keywords: "",
+    excludeWords: "",
+    store: "Both",
+    names: "",
+    busy: false,
+    error: "",
+    confirmDelete: false,
+  };
+}
+
+function openGroupForm(group) {
+  state.menuOpen = false;
+  state.groupForm = group ? {
+    previousLabel: group.label,
+    label: group.label,
+    style: group.style === "circles" ? "circles" : "counter",
+    keywords: (group.keywords || (group.keyword ? [group.keyword] : [])).join(", "),
+    excludeWords: (group.excludeWords || []).join(", "),
+    store: group.store || "Both",
+    names: (group.names || []).join(", "),
+    busy: false,
+    error: "",
+    confirmDelete: false,
+  } : blankGroupForm();
+  state.screen = "group-form";
+  render();
+}
+
+function formGroup() {
+  const form = state.groupForm || blankGroupForm();
+  return {
+    label: form.label.trim() || "New group",
+    style: form.style,
+    keywords: form.keywords,
+    excludeWords: form.excludeWords,
+    names: form.names,
+    store: form.store || "Both",
+  };
+}
+
+function groupPreviewHtml() {
+  const form = state.groupForm || blankGroupForm();
+  if (!state.store) return `<p class="small">Pick a store to see which items match.</p>`;
+  const where = String(form.store || "Both").toUpperCase();
+  const hidden = where !== "BOTH" && where !== state.store
+    ? `<p class="small">Saved for ${esc(where)}, so it stays hidden while you are at ${esc(state.store)}.</p>`
+    : "";
+  const items = groupItems(state.store, formGroup());
+  const list = items.length
+    ? `<ul>${items.map((item) => `<li>${esc(item.name)}</li>`).join("")}</ul>`
+    : `<p class="small">No items at ${esc(state.store)} match these words yet.</p>`;
+  return `${hidden}<p class="preview-count">${items.length} at ${esc(state.store)}</p>${list}`;
+}
+
+function groupFormScreen() {
+  const form = state.groupForm || blankGroupForm();
+  const choice = (action, value, current, label) => `
+    <button type="button" class="btn ${current === value ? "selected" : ""}" data-action="${action}" data-value="${esc(value)}">${esc(label)}</button>`;
+  const editing = !!form.previousLabel;
+  const remove = form.confirmDelete ? `
+    <div class="card">
+      <p>Delete ${esc(form.previousLabel)} from the sheet?</p>
+      <div class="stack">
+        <button class="btn danger solid" data-action="delete-group" ${form.busy ? "disabled" : ""}>Delete this group</button>
+        <button class="btn" data-action="cancel-delete-group">Keep it</button>
+      </div>
+    </div>` : (editing ? `<button class="btn danger" data-action="ask-delete-group">Delete this group</button>` : "");
+  return `
+    ${backButton("Back")}
+    <h1>${editing ? "Edit group" : "Add a group"}</h1>
+    <p class="sub">This writes a row on the Quick Count Groups sheet.</p>
+    <label class="field-label" for="groupLabel">Group name</label>
+    <input id="groupLabel" type="text" autocomplete="off" value="${esc(form.label)}">
+    <div class="field-label">Style</div>
+    <div class="choice-row">
+      ${choice("group-style", "counter", form.style, "Counter")}
+      ${choice("group-style", "circles", form.style, "Circles")}
+    </div>
+    <label class="field-label" for="groupMatch">Match words</label>
+    <input id="groupMatch" type="text" autocomplete="off" placeholder="game" value="${esc(form.keywords)}">
+    <label class="field-label" for="groupExclude">Exclude words</label>
+    <input id="groupExclude" type="text" autocomplete="off" placeholder="optional" value="${esc(form.excludeWords)}">
+    <div class="field-label">Store</div>
+    <div class="choice-row">
+      ${choice("group-store", "Both", form.store, "Both")}
+      ${choice("group-store", "WPR", form.store, "WPR")}
+      ${choice("group-store", "CPR", form.store, "CPR")}
+    </div>
+    <label class="field-label" for="groupAlso">Also include</label>
+    <input id="groupAlso" type="text" autocomplete="off" placeholder="catan, qwirkle" value="${esc(form.names)}">
+    <div class="field-label">Matches at ${esc(state.store || "this store")}</div>
+    <div id="groupPreview" class="group-preview">${groupPreviewHtml()}</div>
+    ${form.error ? `<p class="warn">${esc(form.error)}</p>` : ""}
+    <div class="stack" style="margin-top:16px">
+      <button class="btn primary" data-action="save-group-form" ${form.busy ? "disabled" : ""}>${editing ? "Save changes" : "Save group"}</button>
+      ${remove}
+    </div>`;
+}
+
+function refreshGroupPreview() {
+  const preview = document.getElementById("groupPreview");
+  if (preview) preview.innerHTML = groupPreviewHtml();
+}
+
+async function submitGroupForm(remove) {
+  const form = state.groupForm;
+  if (!form || form.busy) return;
+  if (!remove && !form.label.trim()) {
+    form.error = "Type a group name.";
+    render();
+    return;
+  }
+  if (!getConnection().configured) {
+    form.error = "Open the menu and choose Sheet connection first.";
+    render();
+    return;
+  }
+  form.busy = true;
+  form.error = "";
+  render();
+  try {
+    await saveQuickGroup({
+      previousLabel: form.previousLabel,
+      label: form.label.trim(),
+      style: form.style,
+      keywords: form.keywords,
+      excludeWords: form.excludeWords,
+      names: form.names,
+      store: form.store,
+      remove: !!remove,
+    });
+    state.groupForm = null;
+    state.screen = "scan";
+    state.reloadNote = remove ? "Deleted the group." : "Saved the group on the sheet.";
+    render();
+  } catch (err) {
+    form.busy = false;
+    form.error = err?.code === "unknown-action"
+      ? "Your sheet script needs an update before a group can be saved from here."
+      : (err?.message || "Couldn't save the group.");
+    render();
+  }
 }
 
 function bumpCounter(index, delta) {
@@ -1894,7 +2065,7 @@ function backTarget() {
   if (state.screen === "back-fill") return state.containerPicks.length ? "back-more" : (currentBackOptions().length > 1 ? "back-type" : "kind");
   if (state.screen === "back-type" || state.screen === "back-more") return "kind";
   if (state.screen === "links") return state.screenBeforeSettings || "scan";
-  if (state.screen === "group") return "scan";
+  if (state.screen === "group" || state.screen === "group-form") return "scan";
   if (state.screen === "measure") {
     if (state.measure === "front" && state.measureNext === "bin") return "scan";
     return state.measure === "front" ? "front-full" : "bin";
@@ -2065,6 +2236,34 @@ function onClick(event) {
       break;
     case "open-group":
       openGroup(button.dataset.group);
+      break;
+    case "add-group":
+      openGroupForm(null);
+      break;
+    case "edit-group":
+      openGroupForm(groupById(button.dataset.group));
+      break;
+    case "group-style":
+      if (state.groupForm) state.groupForm.style = button.dataset.value === "circles" ? "circles" : "counter";
+      render();
+      break;
+    case "group-store":
+      if (state.groupForm) state.groupForm.store = button.dataset.value || "Both";
+      render();
+      break;
+    case "save-group-form":
+      submitGroupForm(false);
+      break;
+    case "ask-delete-group":
+      if (state.groupForm) state.groupForm.confirmDelete = true;
+      render();
+      break;
+    case "cancel-delete-group":
+      if (state.groupForm) state.groupForm.confirmDelete = false;
+      render();
+      break;
+    case "delete-group":
+      submitGroupForm(true);
       break;
     case "group-plus":
       bumpCounter(Number(button.dataset.index), 1);
@@ -2336,6 +2535,26 @@ function onInput(event) {
     state.newContainerName = event.target.value;
     const save = document.querySelector('[data-action="save-new-container"]');
     if (save) save.disabled = !state.newContainerName.trim() || (state.newContainerLb === "" && state.newContainerOz === "");
+    return;
+  }
+  if (state.groupForm && event.target.id === "groupLabel") {
+    state.groupForm.label = event.target.value;
+    refreshGroupPreview();
+    return;
+  }
+  if (state.groupForm && event.target.id === "groupMatch") {
+    state.groupForm.keywords = event.target.value;
+    refreshGroupPreview();
+    return;
+  }
+  if (state.groupForm && event.target.id === "groupExclude") {
+    state.groupForm.excludeWords = event.target.value;
+    refreshGroupPreview();
+    return;
+  }
+  if (state.groupForm && event.target.id === "groupAlso") {
+    state.groupForm.names = event.target.value;
+    refreshGroupPreview();
     return;
   }
   if (event.target.id === "typed") {

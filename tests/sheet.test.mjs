@@ -507,6 +507,11 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
+    assert.match(src, /var SCRIPT_VERSION = 2/);
+    assert.match(src, /action === "saveQuickGroup"/);
+    assert.match(src, /function splitNamePieces_/);
+    const pieces = src.slice(src.indexOf("function splitNamePieces_"), src.indexOf("function findGroupRow_"));
+    assert.match(pieces, /replace\(\/;\/g, ","\)/);
     assert.match(src, /"Squishmallows", "Counter"/);
     assert.match(src, /"Plush", "Counter"/);
   });

@@ -64,6 +64,10 @@ var CLEAR_COLS = [6, 7, 10, 11, 12, 21]; // F G J K L U
 
 var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 
+// Bump this when the app needs a new paste-and-deploy. The phone compares it
+// with EXPECTED_SCRIPT_VERSION in js/data.js.
+var SCRIPT_VERSION = 2;
+
 function doGet(e) {
   var params = (e && e.parameter) || {};
   return respond_(handle_({
@@ -89,6 +93,12 @@ function respond_(obj) {
 }
 
 function handle_(body) {
+  var result = dispatch_(body);
+  if (result && typeof result === "object") result.scriptVersion = SCRIPT_VERSION;
+  return result;
+}
+
+function dispatch_(body) {
   body = body || {};
   var expected = PropertiesService.getScriptProperties().getProperty("FUNZONE_PIN") || "";
   if (!expected) {
@@ -115,6 +125,7 @@ function handle_(body) {
     if (action === "saveContainer") return withLock_(function () { return saveContainer_(body); });
     if (action === "saveBackFull") return withLock_(function () { return saveBackFull_(body); });
     if (action === "undoBarcode") return withLock_(function () { return undoBarcode_(body); });
+    if (action === "saveQuickGroup") return withLock_(function () { return saveQuickGroup_(body); });
   } catch (err) {
     return { ok: false, error: err.code || "script-error", message: err.message || String(err) };
   }
@@ -366,7 +377,7 @@ function readQuickGroups_() {
     }
     appendWords_(map[key].keywords, splitWords_(values[i][2], ","));
     appendWords_(map[key].excludeWords, splitWords_(values[i][3], ","));
-    appendWords_(map[key].names, splitWords_(values[i][5], ";"));
+    appendWords_(map[key].names, splitNamePieces_(values[i][5]));
   }
   return order;
 }
@@ -375,7 +386,7 @@ function createQuickGroups_(ss) {
   var sheet = ss.insertSheet("Quick Count Groups");
   var rows = [
     ["Group", "Style", "Match words", "Exclude words", "Store", "Also include", "Notes"],
-    ["Legos", "Circles", "lego", "", "Both", "", "Style is Circles (tap 0, 1, 2, or 3+) or Counter (minus and plus). Match words and Exclude words are pieces of the product name, separated by commas. Store is WPR, CPR, or Both. Also include is extra product names separated by semicolons, for a name that does not contain the match words."],
+    ["Legos", "Circles", "lego", "", "Both", "", "Style is Circles (tap 0, 1, 2, or 3+) or Counter (minus and plus). Match words and Exclude words are pieces of the product name, separated by commas. Store is WPR, CPR, or Both. Also include is extra pieces of a product name, separated by commas or semicolons."],
     ["Monopoly", "Circles", "monopoly", "", "Both", "", "Same circles as Legos."],
     ["Squishmallows", "Counter", "squishmallow", "", "Both", "", "Minus and plus. The number starts at 0, or at how many are already counted in this section. Minus stops at 0."],
     ["Melissa & Doug Animals", "Circles", "melissa, m&d, m & d", "dress-up shoes, rug", "Both", "", "Circles. The shoes and the rug are left out because they are not animals."],
@@ -393,6 +404,60 @@ function createQuickGroups_(ss) {
   sheet.setColumnWidth(7, 420);
   sheet.getRange(1, 2).setNote("Type Circles or Counter. Circles are 0, 1, 2, and 3+. Counter is a minus button, the number, and a plus button.");
   return sheet;
+}
+
+// Also include accepts commas or semicolons. Each piece is matched inside the
+// product name, so "life" matches "Game of Life".
+function splitNamePieces_(value) {
+  return splitWords_(String(value || "").replace(/;/g, ","), ",");
+}
+
+function findGroupRow_(sheet, label) {
+  var want = String(label || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+  if (!want || sheet.getLastRow() < 2) return 0;
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toLowerCase() === want) return i + 2;
+  }
+  return 0;
+}
+
+function joinPieces_(value) {
+  var parts = splitNamePieces_(Array.isArray(value) ? value.join(",") : value);
+  return parts.join(", ");
+}
+
+function saveQuickGroup_(body) {
+  var group = body.group || {};
+  var ss = barcodesBook_();
+  var sheet = ss.getSheetByName("Quick Count Groups");
+  if (!sheet) sheet = createQuickGroups_(ss);
+  var label = String(group.label || "").replace(/^\s+|\s+$/g, "");
+  var previous = String(group.previousLabel || label).replace(/^\s+|\s+$/g, "");
+  if (group.remove) {
+    if (!previous) return { ok: false, error: "need-name", message: "That group has no name." };
+    var drop = findGroupRow_(sheet, previous);
+    if (drop) sheet.deleteRow(drop);
+    return { ok: true, quickGroups: readQuickGroups_() };
+  }
+  if (!label) return { ok: false, error: "need-name", message: "Type a group name." };
+  var style = /circle/i.test(String(group.style || "")) ? "Circles" : "Counter";
+  var store = String(group.store || "Both").replace(/^\s+|\s+$/g, "").toUpperCase();
+  if (store !== "WPR" && store !== "CPR") store = "Both";
+  var existing = findGroupRow_(sheet, previous) || findGroupRow_(sheet, label);
+  var notes = group.notes == null && existing ? sheet.getRange(existing, 7).getValue() : (group.notes || "");
+  var row = [[
+    label,
+    style,
+    joinPieces_(group.keywords),
+    joinPieces_(group.excludeWords),
+    store,
+    joinPieces_(group.names),
+    notes
+  ]];
+  if (existing) sheet.getRange(existing, 1, 1, 7).setValues(row);
+  else sheet.appendRow(row[0]);
+  return { ok: true, quickGroups: readQuickGroups_() };
 }
 
 function splitWords_(value, separator) {

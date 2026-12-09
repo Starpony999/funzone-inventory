@@ -18,6 +18,8 @@ import {
   groupItems,
   groupForQuery,
   groupsForStore,
+  getSheetStatus,
+  recordScriptVersion,
   getPack,
   getPackSize,
   getPendingSheetRows,
@@ -240,6 +242,39 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.equal(groupsForStore("CPR").length, 0);
     assert.equal(groupsForStore("WPR")[0].style, "counter");
     assert.deepEqual(groupItems("WPR", "toys").map((item) => item.name), ["Lego 8,000", "Lego 13,000", "Dum Dum Pops"]);
+    localStorage.setItem("fz-quick-groups", "[]");
+    reloadLocalData();
+    assert.equal(groupsForStore("WPR").length, 0);
+    localStorage.setItem("fz-sheet-catalog", JSON.stringify({
+      WPR: {
+        tab: "WPR - Dec 2026",
+        fetchedAt: Date.now(),
+        items: [
+          { name: "Super Mario Game of Life" },
+          { name: "Hello Kitty Sealife 6in" },
+          { name: "Game On LED light" },
+          { name: "Battleship" },
+          { name: "Catan" },
+          { name: "Mexican Train Dominoes" },
+          { name: "Light Up Wireless Gaming Headphones" },
+        ],
+      },
+    }));
+    localStorage.setItem("fz-quick-groups", JSON.stringify([
+      { label: "Games", style: "Counter", keywords: "game", names: "life, throw; floor is lava", store: "Both" },
+    ]));
+    reloadLocalData();
+    assert.equal(groupsForStore("WPR")[0].style, "counter");
+    assert.deepEqual(groupItems("WPR", "games").map((item) => item.name).sort(), [
+      "Game On LED light",
+      "Hello Kitty Sealife 6in",
+      "Super Mario Game of Life",
+    ]);
+    resetLocalData();
+    recordScriptVersion({ ok: true, message: "Connected." });
+    assert.equal(getSheetStatus().scriptVersion, 0);
+    recordScriptVersion({ ok: true, scriptVersion: 2 });
+    assert.equal(getSheetStatus().scriptVersion, 2);
     resetLocalData();
     assert.equal(frontNet(120, 50), 70);
     assert.equal(frontNet(30, 50), -20);

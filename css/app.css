@@ -37,13 +37,6 @@ html { color-scheme: light; }
 body {
   font-family: var(--font);
   background-color: #f7b32b;
-  background-image: url("../images/fzia-background.webp");
-  background-repeat: no-repeat;
-  background-attachment: fixed;
-  /* 118% zoom. Tall phones scale by height and wide screens by width,
-     anchored left so the left bokeh stays on screen and still fills the page. */
-  background-position: left center;
-  background-size: auto 118%;
   color: var(--ink);
   min-height: 100vh;
   min-height: 100dvh;
@@ -55,10 +48,29 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-@media (min-aspect-ratio: 1/1) {
-  body {
+/* Fixed layer, not background-attachment:fixed. iOS stretches that to the
+   page height and smears the photo. Cover keeps the circles round. */
+.bg {
+  position: fixed;
+  z-index: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100vh;
+  height: 100lvh;
+  pointer-events: none;
+  background-color: #f7b32b;
+  background-image: url("../images/fzia-background-portrait.webp");
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center center;
+}
+
+@media (min-width: 701px) and (orientation: landscape) {
+  .bg {
+    background-image: url("../images/fzia-background.webp");
     background-size: 118% auto;
-    background-position: left center;
+    background-position: right center;
   }
 }
 
@@ -72,6 +84,7 @@ button:disabled { cursor: not-allowed; }
   margin: 0 auto;
   padding: 12px 16px 32px;
   position: relative;
+  z-index: 1;
 }
 
 .note {

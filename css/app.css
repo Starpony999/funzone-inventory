@@ -418,6 +418,9 @@ input::placeholder { color: rgba(115, 82, 131, 0.55); }
   font-weight: 700;
   font-size: 16px;
 }
+@media (orientation: portrait) and (max-width: 700px) {
+  .group-edit { display: none; }
+}
 button.group-add {
   display: flex;
   flex-direction: column;

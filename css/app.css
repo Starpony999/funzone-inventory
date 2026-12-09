@@ -155,9 +155,7 @@ button:disabled { cursor: not-allowed; }
 
 .header {
   margin-bottom: 14px;
-  position: sticky;
-  top: env(safe-area-inset-top, 0px);
-  z-index: 5;
+  position: static;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -442,7 +440,7 @@ input::placeholder { color: rgba(115, 82, 131, 0.55); }
   font-weight: 700;
   font-size: 16px;
 }
-@media (orientation: portrait) and (max-width: 700px) {
+@media (orientation: portrait) and (max-width: 1023px) {
   .group-edit { display: none; }
 }
 button.group-add {

@@ -719,6 +719,23 @@ function applyBarcodes(rows) {
 
 const refreshInflight = new Map();
 
+const catalogInflight = new Map();
+
+// Load one store's item names without switching the store she is counting in.
+export async function ensureStoreCatalog(store) {
+  if (store !== "WPR" && store !== "CPR") return { ok: false, reason: "bad-store" };
+  if (catalogInfo(store).source === "sheet") return { ok: true, cached: true };
+  if (!sheetEnabled()) return { ok: false, reason: "not-configured" };
+  if (catalogInflight.has(store)) return catalogInflight.get(store);
+  const job = sheetRequest("getCatalog", { store }).then((data) => {
+    applyCatalog(store, data);
+    return { ok: true };
+  }).catch((err) => ({ ok: false, message: err?.message || "Couldn't load that store." }));
+  catalogInflight.set(store, job);
+  job.finally(() => catalogInflight.delete(store));
+  return job;
+}
+
 export async function refreshStore(store) {
   if (store !== "WPR" && store !== "CPR") return { ok: false, reason: "bad-store" };
   if (!sheetEnabled()) return { ok: false, reason: "not-configured" };

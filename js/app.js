@@ -58,6 +58,7 @@ import {
   testingOn,
   totalOz,
   refreshStore,
+  ensureStoreCatalog,
   undoBarcodeLink,
   whenSheetIdle,
 } from "./data.js";
@@ -246,6 +247,7 @@ function render() {
     startCamera();
   }
   if (state.screen === "scan") paintSuggestions();
+  if (state.screen === "group-form") ensurePreviewCatalogs();
 }
 
 function statusNote() {
@@ -606,18 +608,41 @@ function formGroup() {
   };
 }
 
-function groupPreviewHtml() {
-  const form = state.groupForm || blankGroupForm();
-  if (!state.store) return `<p class="small">Pick a store to see which items match.</p>`;
-  const where = String(form.store || "Both").toUpperCase();
-  const hidden = where !== "BOTH" && where !== state.store
-    ? `<p class="small">Saved for ${esc(where)}, so it stays hidden while you are at ${esc(state.store)}.</p>`
-    : "";
-  const items = groupItems(state.store, formGroup());
+function previewStores() {
+  const where = String((state.groupForm || {}).store || "Both").toUpperCase();
+  if (where === "WPR" || where === "CPR") return [where];
+  return ["WPR", "CPR"];
+}
+
+function previewColumn(store) {
+  const heading = `Matches at ${esc(store)}`;
+  if (sheetEnabled() && catalogInfo(store).source !== "sheet") {
+    const failed = state.previewError && state.previewError[store];
+    return `<section class="preview-col"><p class="preview-count">${heading}</p><p class="small">${failed ? esc(failed) : "Loading…"}</p></section>`;
+  }
+  const items = groupItems(store, formGroup());
   const list = items.length
     ? `<ul>${items.map((item) => `<li>${esc(item.name)}</li>`).join("")}</ul>`
-    : `<p class="small">No items at ${esc(state.store)} match these words yet.</p>`;
-  return `${hidden}<p class="preview-count">${items.length} at ${esc(state.store)}</p>${list}`;
+    : `<p class="small">No items match yet.</p>`;
+  return `<section class="preview-col"><p class="preview-count">${heading} (${items.length})</p>${list}</section>`;
+}
+
+function groupPreviewHtml() {
+  const stores = previewStores();
+  return `<div class="preview-cols${stores.length > 1 ? " both" : ""}">${stores.map(previewColumn).join("")}</div>`;
+}
+
+function ensurePreviewCatalogs() {
+  if (state.screen !== "group-form" || !sheetEnabled()) return;
+  for (const store of previewStores()) {
+    if (catalogInfo(store).source === "sheet") continue;
+    ensureStoreCatalog(store).then((result) => {
+      if (!result || !result.ok) {
+        state.previewError = { ...(state.previewError || {}), [store]: (result && result.message) || "Couldn't load that store." };
+      }
+      if (state.screen === "group-form") refreshGroupPreview();
+    });
+  }
 }
 
 function groupFormScreen() {
@@ -656,7 +681,6 @@ function groupFormScreen() {
     </div>
     <label class="field-label" for="groupAlso">Also include</label>
     <input id="groupAlso" type="text" autocomplete="off" placeholder="catan, qwirkle" value="${esc(form.names)}">
-    <div class="field-label">Matches at ${esc(state.store || "this store")}</div>
     <div id="groupPreview" class="group-preview">${groupPreviewHtml()}</div>
     ${form.error ? `<p class="warn">${esc(form.error)}</p>` : ""}
     <div class="stack" style="margin-top:16px">

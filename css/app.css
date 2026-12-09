@@ -442,16 +442,27 @@ button.group-add {
 .menu .zoom-side, .sidebar .zoom-side { margin: 0 4px 6px; }
 .menu .zoom-side .btn, .sidebar .zoom-side .btn { min-height: 44px; }
 .group-preview {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+}
+.preview-cols { display: flex; flex-direction: column; gap: 12px; }
+.preview-col {
+  min-width: 0;
   max-height: 240px;
   overflow: auto;
   background: rgba(255, 255, 255, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.92);
   border-radius: 16px;
   padding: 10px 14px;
-  color: var(--primary);
 }
 .group-preview ul { margin: 6px 0 0; padding-left: 18px; }
 .group-preview li { margin: 4px 0; }
+@media (min-width: 1024px) {
+  .preview-cols.both { flex-direction: row; align-items: stretch; }
+  .preview-cols.both .preview-col { flex: 1 1 0; max-height: 320px; }
+}
 .preview-count { margin: 0; font-weight: 750; }
 .group-copy { display: contents; }
 .finder .btn { min-width: 220px; }

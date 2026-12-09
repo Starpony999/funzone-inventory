@@ -60,39 +60,26 @@ body {
   background-position: center center;
 }
 
-/* Solid band behind the clock. Opaque, full width, no blur or fade.
-   iOS only drops its soft strip under the clock when the top of the page
-   is a solid bar like this, and not the see-through status-bar style. */
+/* Solid rectangle behind the clock. Exactly the top safe area, above
+   everything, with no blur, fade, shadow, or transparency. */
 .status-bar {
   position: fixed;
-  z-index: 7;
+  z-index: 100;
   top: 0;
   left: 0;
   right: 0;
   height: env(safe-area-inset-top, 0px);
   background-color: #735283;
   background-image: none;
+  opacity: 1;
   box-shadow: none;
+  filter: none;
+  mix-blend-mode: normal;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   mask-image: none;
   -webkit-mask-image: none;
   pointer-events: none;
-}
-.status-bar-sentinel {
-  position: fixed;
-  z-index: 6;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 20px;
-  background-color: #735283;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  pointer-events: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 @media (min-width: 701px) and (orientation: landscape) {

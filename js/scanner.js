@@ -57,6 +57,7 @@ let busy = false;
 let audioCtx = null;
 let runId = 0;
 let userZoom = 1;
+let heldZoom = 1;
 let hardwareZoom = null;
 let torchOn = false;
 let torchSupported = false;
@@ -64,6 +65,14 @@ let torchSupported = false;
 // that choice for the session. Stopping the camera still turns the lamp off.
 let wantTorch = false;
 let passIndex = 0;
+let detectTick = null;
+let suppressText = "";
+let suppressUntil = 0;
+
+export function codeOnCooldown(next, previous, until, now) {
+  if (!previous || now >= until) return false;
+  return String(next || "").replace(/\s/g, "") === String(previous).replace(/\s/g, "");
+}
 
 export function setOnCode(fn) {
   onCode = typeof fn === "function" ? fn : () => {};
@@ -126,11 +135,20 @@ function setCamMessage(text) {
 
 function showCamera(on) {
   const wrap = document.getElementById("camWrap");
-  const stopBtn = document.getElementById("stopBtn");
   const finder = document.getElementById("finder");
-  if (wrap) wrap.hidden = !on;
-  if (stopBtn) stopBtn.hidden = !on;
-  if (finder) finder.hidden = on;
+  if (wrap) {
+    if (on) {
+      wrap.hidden = false;
+      wrap.classList.remove("parked");
+    } else if (stream) {
+      wrap.hidden = false;
+      wrap.classList.add("parked");
+    } else {
+      wrap.hidden = true;
+      wrap.classList.remove("parked");
+    }
+  }
+  if (finder) finder.hidden = !!on;
 }
 
 function accept(text, format) {
@@ -152,13 +170,48 @@ function accept(text, format) {
 
 function gotCode(text, format) {
   if (busy) return;
+  if (codeOnCooldown(text, suppressText, suppressUntil, Date.now())) return;
   if (!accept(text, format)) return;
   busy = true;
+  suppressText = String(text || "").replace(/\s/g, "");
+  suppressUntil = Date.now() + 120000;
   beep();
   if (navigator.vibrate) navigator.vibrate(120);
   flash();
-  stopCamera();
+  pauseDetection();
   onCode(text, format);
+}
+
+function pauseDetection() {
+  clearTimeout(loopTimer);
+  loopTimer = null;
+}
+
+function beginCooldown() {
+  if (!suppressText) return;
+  suppressUntil = Date.now() + 2500;
+  lastText = "";
+  lastCount = 0;
+}
+
+export function holdCamera() {
+  pauseDetection();
+  busy = true;
+  showCamera(false);
+}
+
+export function resumeCamera() {
+  const video = document.getElementById("video");
+  const track = stream && stream.getVideoTracks()[0];
+  if (!track || track.readyState !== "live" || !video) {
+    startCamera();
+    return;
+  }
+  busy = false;
+  beginCooldown();
+  showCamera(true);
+  video.play().catch(() => {});
+  if (detectTick) detectTick();
 }
 
 async function nativeSupported() {
@@ -201,7 +254,6 @@ function releaseStream() {
     track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
   }
   torchOn = false;
-  userZoom = 1;
   hardwareZoom = null;
   torchSupported = false;
   if (stream) {
@@ -239,6 +291,7 @@ function clamp(number, min, max) {
 }
 
 async function applyZoom() {
+  heldZoom = userZoom;
   const video = document.getElementById("video");
   const track = stream && stream.getVideoTracks()[0];
   if (hardwareZoom && track) {
@@ -270,7 +323,8 @@ function setupZoom(caps) {
   const input = document.getElementById("zoomRange");
   const hw = caps && caps.zoom;
   hardwareZoom = hw && typeof hw.max === "number" && hw.max > hw.min ? hw : null;
-  userZoom = hardwareZoom ? hardwareZoom.min : 1;
+  const remembered = heldZoom > 1 ? heldZoom : (hardwareZoom ? hardwareZoom.min : 1);
+  userZoom = hardwareZoom ? clamp(remembered, hardwareZoom.min, hardwareZoom.max) : remembered;
   if (!input) return;
   if (hardwareZoom) {
     input.min = String(hardwareZoom.min);
@@ -514,6 +568,7 @@ export async function startCamera() {
     await restoreTorch(track);
     if (myRun !== runId) return;
     setCamMessage("Fill the box with the barcode");
+    beginCooldown();
     const tick = async () => {
       if (!stream || myRun !== runId) return;
       try {
@@ -522,8 +577,9 @@ export async function startCamera() {
       } catch {
         // One bad frame should not stop the camera.
       }
-      if (stream && myRun === runId) loopTimer = setTimeout(tick, 120);
+      if (stream && myRun === runId && !busy) loopTimer = setTimeout(tick, 120);
     };
+    detectTick = tick;
     tick();
   } catch (err) {
     if (myRun !== runId) return;

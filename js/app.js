@@ -61,7 +61,7 @@ import {
   undoBarcodeLink,
   whenSheetIdle,
 } from "./data.js";
-import { cameraIsOn, setOnCode, startCamera, stopCamera } from "./scanner.js";
+import { cameraIsOn, holdCamera, resumeCamera, setOnCode, startCamera, stopCamera } from "./scanner.js";
 
 const app = document.getElementById("app");
 
@@ -116,6 +116,8 @@ const state = {
   groupPicks: {},
   groupConfirm: false,
   groupForm: null,
+  fromCamera: false,
+  cameraDismissed: false,
   confirmClear: false,
   sheetNote: "",
   scriptUrl: "",
@@ -207,11 +209,42 @@ function dupSectionNow() {
   return state.dupSection || state.section;
 }
 
+const CAMERA_FLOW = new Set([
+  "kind", "count", "weight", "container", "new-container",
+  "back-type", "back-fill", "back-full", "back-more",
+  "bin", "bin2", "bin2ask", "front-full", "measure", "per10",
+  "pick", "new-name", "new-confirm", "new-tickets",
+]);
+
+function cameraNext() {
+  if (state.cameraDismissed || !state.fromCamera) return "stop";
+  if (state.screen === "scan") return "show";
+  if (CAMERA_FLOW.has(state.screen)) return "park";
+  return "stop";
+}
+
 function render() {
-  if (cameraIsOn()) stopCamera();
+  const live = document.getElementById("camWrap");
+  const keep = !!(live && cameraIsOn());
+  if (keep) live.remove();
   app.innerHTML = shell();
   window.scrollTo(0, 0);
   document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm));
+  const fresh = document.getElementById("camWrap");
+  const next = cameraNext();
+  if (keep && next === "show" && fresh) {
+    fresh.replaceWith(live);
+    resumeCamera();
+  } else if (keep && next === "park") {
+    if (fresh) fresh.remove();
+    document.body.appendChild(live);
+    holdCamera();
+  } else if (keep) {
+    document.body.appendChild(live);
+    stopCamera();
+  } else if (next === "show") {
+    startCamera();
+  }
   if (state.screen === "scan") paintSuggestions();
 }
 
@@ -503,8 +536,8 @@ function scanScreen() {
           </div>
           <div id="flash"></div>
           <div id="camMsg">Fill the box with the barcode</div>
+          <button id="stopBtn" class="btn" data-action="stop-camera">Stop camera</button>
         </div>
-        <button id="stopBtn" class="btn" data-action="stop-camera" hidden>Stop camera</button>
         <p id="engine" class="engine"></p>
         ${secure}
       </div>
@@ -1538,6 +1571,8 @@ function rememberPlace() {
 function chooseStore(id) {
   state.store = id;
   state.section = null;
+  state.fromCamera = false;
+  state.cameraDismissed = true;
   state.menuOpen = false;
   state.screen = "section";
   rememberPlace();
@@ -1591,6 +1626,8 @@ function paintSuggestions() {
 
 function selectKnownItem(item) {
   if (!item) return;
+  state.fromCamera = false;
+  state.cameraDismissed = true;
   state.typed = "";
   suggestions = [];
   resetEntry();
@@ -1605,6 +1642,8 @@ function selectKnownItem(item) {
 function submitSearch() {
   const typed = state.typed.trim();
   if (!typed || !state.store) return;
+  state.fromCamera = false;
+  state.cameraDismissed = true;
   if (groupForQuery(typed, state.store)) {
     openGroup(typed);
     return;
@@ -1644,6 +1683,7 @@ function startNewFromSearch() {
 function handleCode(raw, format) {
   const typed = String(raw ?? "").replace(/\s/g, "");
   if (!typed || !state.store) return;
+  if (!state.fromCamera) state.cameraDismissed = true;
   const found = lookupBarcode(typed, state.store, format);
   state.typed = "";
   resetEntry();
@@ -1897,7 +1937,9 @@ function commit(partial, replaceIds) {
   state.banner = "saved";
   state.sheetNote = sheetNoteFor(saved);
   resetEntry();
-  state.screen = "saved";
+  const backToCamera = state.fromCamera && !state.cameraDismissed;
+  state.screen = backToCamera ? "scan" : "saved";
+  if (backToCamera) state.reloadNote = "Saved " + (saved && saved.item ? saved.item : "the count") + ".";
   render();
   const savedId = state.lastSaved;
   whenSheetIdle().then(() => {
@@ -2247,9 +2289,14 @@ function onClick(event) {
       render();
       break;
     case "start-camera":
-      startCamera();
+      state.fromCamera = true;
+      state.cameraDismissed = false;
+      if (cameraIsOn()) resumeCamera();
+      else startCamera();
       break;
     case "stop-camera":
+      state.fromCamera = false;
+      state.cameraDismissed = true;
       stopCamera();
       break;
     case "retry-catalog":
@@ -2692,7 +2739,14 @@ function retryCatalog() {
 function watchCatalog() {
   onSheetRecovered(() => retryCatalog());
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) retryCatalog();
+    if (document.hidden) {
+      if (cameraIsOn()) stopCamera();
+      return;
+    }
+    retryCatalog();
+    if (state.screen === "scan" && state.fromCamera && !state.cameraDismissed && !cameraIsOn()) {
+      startCamera();
+    }
   });
   window.addEventListener("focus", () => retryCatalog());
   setInterval(retryCatalog, 3 * 60 * 1000);
@@ -2706,7 +2760,11 @@ function boot() {
     state.section = prefs.section;
     state.screen = prefs.section ? "scan" : "section";
   }
-  setOnCode((text, format) => handleCode(text, format));
+  setOnCode((text, format) => {
+    state.fromCamera = true;
+    state.cameraDismissed = false;
+    handleCode(text, format);
+  });
   watchCatalog();
   document.addEventListener("click", onClick);
   document.addEventListener("input", onInput);

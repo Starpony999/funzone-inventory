@@ -466,6 +466,28 @@ button.group-add {
   margin-bottom: 10px;
 }
 .cam video { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center center; }
+.cam.parked {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 160px;
+  height: 120px;
+  max-height: none;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+#stopBtn {
+  position: absolute;
+  left: 8px;
+  right: 72px;
+  bottom: 8px;
+  z-index: 4;
+  width: auto;
+  min-height: 44px;
+  background: rgba(255, 255, 255, 0.94);
+}
 .cam-tools {
   position: absolute;
   top: 8px;
@@ -491,7 +513,7 @@ button.group-add {
   position: absolute;
   z-index: 3;
   top: 58px;
-  bottom: 48px;
+  bottom: 64px;
   right: 8px;
   width: 52px;
   display: flex;

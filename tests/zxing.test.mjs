@@ -8,6 +8,7 @@ import {
   cameraConstraintAttempts,
   guideCrop,
   applyTorchWithRetry,
+  codeOnCooldown,
 } from "../js/scanner.js";
 
 test("vendored zxing exposes the readers the camera uses", () => {
@@ -65,4 +66,12 @@ test("the light request is tried again when the phone says no the first time", a
   assert.equal(calls, 2);
   const dead = { readyState: "ended", applyConstraints() { throw new Error("no"); } };
   assert.equal(await applyTorchWithRetry(dead, true, [0]), false);
+});
+
+test("the same barcode is ignored for a moment after it was just read", () => {
+  const now = 1_000_000;
+  assert.equal(codeOnCooldown("012345", "012345", now + 2500, now + 1000), true);
+  assert.equal(codeOnCooldown("999", "012345", now + 2500, now + 1000), false);
+  assert.equal(codeOnCooldown("012345", "012345", now + 2500, now + 2500), false);
+  assert.equal(codeOnCooldown("0123 45", "012345", now + 100, now), true);
 });

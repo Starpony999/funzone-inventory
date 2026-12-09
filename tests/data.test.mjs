@@ -32,6 +32,9 @@ import {
   reloadLocalData,
   removeCount,
   resetLocalData,
+  getPrefs,
+  savePrefs,
+  saveZoomSide,
   saveBarcode,
   saveContainer,
   saveCount,
@@ -617,5 +620,18 @@ describe("count math, containers, and barcode undo", () => {
     undoBarcodeLink(saved.linkId);
     assert.equal(lookupBarcode("12345670", "WPR").item, null);
     assert.equal(getBarcodeLinks()[0].undone, true);
+  });
+
+  test("the zoom slider side stays on the phone and does not clear the store", () => {
+    resetLocalData();
+    savePrefs("WPR", "Front");
+    assert.equal(getPrefs().zoomSide, "right");
+    saveZoomSide("left");
+    assert.equal(getPrefs().zoomSide, "left");
+    assert.equal(getPrefs().store, "WPR");
+    assert.equal(getPrefs().section, "Front");
+    savePrefs("CPR", "Back");
+    assert.equal(getPrefs().zoomSide, "left");
+    assert.equal(saveZoomSide("nope"), "right");
   });
 });

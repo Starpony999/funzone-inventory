@@ -254,6 +254,18 @@ async function applyZoom() {
   if (video) video.style.transform = userZoom > 1.01 ? "scale(" + userZoom + ")" : "";
 }
 
+function nudgeZoom(direction) {
+  const input = document.getElementById("zoomRange");
+  if (!input) return;
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const step = Math.max(Number(input.step) || 0.1, (max - min) / 8);
+  const next = clamp(Number(input.value) + direction * step, min, max);
+  input.value = String(Math.round(next * 10) / 10);
+  userZoom = Number(input.value);
+  applyZoom();
+}
+
 function setupZoom(caps) {
   const input = document.getElementById("zoomRange");
   const hw = caps && caps.zoom;
@@ -539,4 +551,13 @@ if (typeof document !== "undefined") {
     userZoom = Number(event.target.value) || 1;
     applyZoom();
   });
+  document.addEventListener("click", (event) => {
+    const step = event.target.closest && event.target.closest("[data-zoom]");
+    if (!step) return;
+    event.preventDefault();
+    nudgeZoom(step.dataset.zoom === "in" ? 1 : -1);
+  });
+  document.addEventListener("touchmove", (event) => {
+    if (event.target.closest && event.target.closest(".zoom-rail")) event.preventDefault();
+  }, { passive: false });
 }

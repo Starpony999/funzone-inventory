@@ -50,6 +50,7 @@ import {
   savePiecesPer10,
   saveQuickGroup,
   savePrefs,
+  saveZoomSide,
   setTesting,
   sheetEnabled,
   tareNet,
@@ -320,12 +321,25 @@ function sidebar() {
         ${state.store ? `<button class="btn link" data-action="recent-links">Recent barcode links</button>` : ""}
         ${state.store ? `<button class="btn link" data-action="reload-sheet">Reload from sheet</button>` : ""}
         <button class="btn link" data-action="sheet-settings">Sheet connection</button>
+        ${zoomSideControl()}
         <div class="menu-label">Testing mode</div>
         ${testingSwitch("skipCounts", "Don't save counts", flags.skipCounts)}
         ${testingSwitch("skipBarcodes", "Don't save barcodes", flags.skipBarcodes)}
         ${testingSwitch("skipItems", "Don't save new items", flags.skipItems)}
       </div>
     </aside>`;
+}
+
+function zoomSideControl() {
+  const side = getPrefs().zoomSide === "left" ? "left" : "right";
+  const button = (value, label) => `
+    <button type="button" class="btn ${side === value ? "selected" : ""}" data-action="zoom-side" data-value="${value}">${label}</button>`;
+  return `
+    <div class="menu-label">Zoom slider side</div>
+    <div class="choice-row zoom-side">
+      ${button("right", "Right")}
+      ${button("left", "Left")}
+    </div>`;
 }
 
 function testingSwitch(flag, label, on) {
@@ -347,6 +361,7 @@ function header() {
       ${state.section ? `<button class="btn quiet" data-action="change-section">Change section</button>` : ""}
       ${state.store ? `<button class="btn quiet" data-action="change-store">Change store</button>` : ""}
       ${state.entries.length ? `<button class="btn quiet danger" data-action="clear-session">Start a new session</button>` : ""}
+      ${zoomSideControl()}
       <div class="menu-label">Testing mode</div>
       ${testingSwitch("skipCounts", "Don't save counts", flags.skipCounts)}
       ${testingSwitch("skipBarcodes", "Don't save barcodes", flags.skipBarcodes)}
@@ -473,14 +488,18 @@ function scanScreen() {
         <button class="btn primary" data-action="start-camera">Scan with camera</button>
       </div>
       <div class="cam-slot">
-        <div id="camWrap" class="cam" hidden>
+        <div id="camWrap" class="cam${getPrefs().zoomSide === "left" ? " zoom-left" : ""}" hidden>
           <video id="video" playsinline muted autoplay></video>
           <div class="guide"></div>
           <div class="cam-tools">
             <button type="button" id="torchBtn" class="cam-tool" hidden aria-pressed="false">Light</button>
-            <label class="cam-zoom">Zoom
+          </div>
+          <div class="zoom-rail">
+            <button type="button" class="zoom-step" data-zoom="in" aria-label="Zoom in">+</button>
+            <div class="zoom-rotator">
               <input id="zoomRange" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom">
-            </label>
+            </div>
+            <button type="button" class="zoom-step" data-zoom="out" aria-label="Zoom out">−</button>
           </div>
           <div id="flash"></div>
           <div id="camMsg">Fill the box with the barcode</div>
@@ -2169,6 +2188,11 @@ function onClick(event) {
       state.section = null;
       state.screen = "store";
       rememberPlace();
+      render();
+      break;
+    case "zoom-side":
+      saveZoomSide(button.dataset.value);
+      state.menuOpen = true;
       render();
       break;
     case "testing": {

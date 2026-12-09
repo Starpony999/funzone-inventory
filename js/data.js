@@ -1834,14 +1834,27 @@ export function getPrefs() {
   const saved = readJSON(KEYS.prefs, {});
   const store = saved.store === "WPR" || saved.store === "CPR" ? saved.store : null;
   const section = SECTIONS.includes(saved.section) ? saved.section : null;
-  return { store, section: store ? section : null };
+  return {
+    store,
+    section: store ? section : null,
+    zoomSide: saved.zoomSide === "left" ? "left" : "right",
+  };
 }
 
 export function savePrefs(store, section) {
+  const saved = readJSON(KEYS.prefs, {});
   writeJSON(KEYS.prefs, {
+    ...saved,
     store: store || null,
     section: section || null,
   });
+}
+
+export function saveZoomSide(side) {
+  const saved = readJSON(KEYS.prefs, {});
+  const zoomSide = side === "left" ? "left" : "right";
+  writeJSON(KEYS.prefs, { ...saved, zoomSide });
+  return zoomSide;
 }
 
 export function resetLocalData() {

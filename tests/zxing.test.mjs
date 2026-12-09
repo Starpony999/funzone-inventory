@@ -7,6 +7,7 @@ import {
   ZXING_FORMATS,
   cameraConstraintAttempts,
   guideCrop,
+  applyTorchWithRetry,
 } from "../js/scanner.js";
 
 test("vendored zxing exposes the readers the camera uses", () => {
@@ -46,4 +47,22 @@ test("the camera asks for a sharp rear picture and the retail formats", () => {
   assert.ok(tight.sw < wide.sw && tight.sh < wide.sh);
   assert.equal(wide.sx, Math.round((1920 - wide.sw) / 2));
   assert.equal(guideCrop(0, 0, 1), null);
+});
+
+test("the light request is tried again when the phone says no the first time", async () => {
+  let calls = 0;
+  const track = {
+    readyState: "live",
+    applyConstraints(options) {
+      calls += 1;
+      assert.deepEqual(options, { advanced: [{ torch: true }] });
+      if (calls === 1) return Promise.reject(new Error("not yet"));
+      return Promise.resolve();
+    },
+  };
+  const ok = await applyTorchWithRetry(track, true, [0, 0]);
+  assert.equal(ok, true);
+  assert.equal(calls, 2);
+  const dead = { readyState: "ended", applyConstraints() { throw new Error("no"); } };
+  assert.equal(await applyTorchWithRetry(dead, true, [0]), false);
 });

@@ -60,6 +60,9 @@ let userZoom = 1;
 let hardwareZoom = null;
 let torchOn = false;
 let torchSupported = false;
+// She asked for the lamp to come back on for the next scan. This remembers
+// that choice for the session. Stopping the camera still turns the lamp off.
+let wantTorch = false;
 let passIndex = 0;
 
 export function setOnCode(fn) {
@@ -221,6 +224,7 @@ function releaseStream() {
   if (torch) {
     torch.hidden = true;
     torch.setAttribute("aria-pressed", "false");
+    torch.textContent = "Light";
   }
 }
 
@@ -268,28 +272,64 @@ function setupZoom(caps) {
   input.value = String(userZoom);
 }
 
-function setupTorch(caps) {
-  torchSupported = !!(caps && caps.torch);
-  torchOn = false;
+function syncTorchButton() {
   const button = document.getElementById("torchBtn");
   if (!button) return;
   button.hidden = !torchSupported;
-  button.setAttribute("aria-pressed", "false");
+  button.setAttribute("aria-pressed", torchOn ? "true" : "false");
+  button.textContent = torchOn ? "Light on" : "Light";
+}
+
+// iOS often says no the first time the torch is requested, then yes once the
+// picture is actually running. A short retry covers that.
+export async function applyTorchWithRetry(track, on, delays = [0, 150, 400, 800]) {
+  if (!track || typeof track.applyConstraints !== "function") return false;
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i]) await new Promise((resolve) => setTimeout(resolve, delays[i]));
+    if (track.readyState === "ended") return false;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !!on }] });
+      return true;
+    } catch {
+      // Try again. The next delay is a little longer.
+    }
+  }
+  return false;
+}
+
+function setupTorch(caps) {
+  if (caps && caps.torch) torchSupported = true;
+  torchOn = false;
+  syncTorchButton();
+}
+
+async function restoreTorch(track) {
+  if (!wantTorch || !track) {
+    syncTorchButton();
+    return;
+  }
+  const ok = await applyTorchWithRetry(track, true);
+  if (track.readyState === "ended") return;
+  torchOn = ok;
+  if (ok) torchSupported = true;
+  syncTorchButton();
 }
 
 async function toggleTorch() {
-  if (!torchSupported || !stream) return;
-  const track = stream.getVideoTracks()[0];
+  const track = stream && stream.getVideoTracks()[0];
   if (!track) return;
-  const next = !torchOn;
-  try {
-    await track.applyConstraints({ advanced: [{ torch: next }] });
+  const next = !wantTorch;
+  const ok = await applyTorchWithRetry(track, next, [0, 150, 400]);
+  if (track.readyState === "ended") return;
+  if (ok) {
+    wantTorch = next;
     torchOn = next;
-  } catch {
+    if (next) torchSupported = true;
+  } else if (!next) {
+    wantTorch = false;
     torchOn = false;
   }
-  const button = document.getElementById("torchBtn");
-  if (button) button.setAttribute("aria-pressed", torchOn ? "true" : "false");
+  syncTorchButton();
 }
 
 function stretchContrast(ctx, width, height) {
@@ -458,6 +498,8 @@ export async function startCamera() {
     setupTorch(caps);
     video.srcObject = stream;
     await video.play();
+    if (myRun !== runId) return;
+    await restoreTorch(track);
     if (myRun !== runId) return;
     setCamMessage("Fill the box with the barcode");
     const tick = async () => {

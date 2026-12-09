@@ -60,17 +60,39 @@ body {
   background-position: center center;
 }
 
-/* Solid band behind the clock in the home-screen app. Height is only the
-   top safe area, so on a desktop this is zero and the page looks the same. */
+/* Solid band behind the clock. Opaque, full width, no blur or fade.
+   iOS only drops its soft strip under the clock when the top of the page
+   is a solid bar like this, and not the see-through status-bar style. */
 .status-bar {
+  position: fixed;
+  z-index: 7;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background-color: #735283;
+  background-image: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  mask-image: none;
+  -webkit-mask-image: none;
+  pointer-events: none;
+}
+.status-bar-sentinel {
   position: fixed;
   z-index: 6;
   top: 0;
   left: 0;
   right: 0;
-  height: env(safe-area-inset-top, 0px);
-  background: #735283;
+  height: 20px;
+  background-color: #735283;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   pointer-events: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 @media (min-width: 701px) and (orientation: landscape) {
@@ -137,6 +159,8 @@ button:disabled { cursor: not-allowed; }
   top: env(safe-area-inset-top, 0px);
   z-index: 5;
   background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   padding: 4px 0 2px;
 }
 .header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -33,31 +33,25 @@
 [hidden] { display: none !important; }
 
 html, body { margin: 0; padding: 0; }
-html { color-scheme: light; }
+html { color-scheme: light; background-color: #f7b32b; }
 body {
   font-family: var(--font);
   background-color: #f7b32b;
   color: var(--ink);
   min-height: 100vh;
   min-height: 100dvh;
-  padding:
-    env(safe-area-inset-top)
-    env(safe-area-inset-right)
-    env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Fixed layer, not background-attachment:fixed. iOS stretches that to the
-   page height and smears the photo. Cover keeps the circles round. */
+/* Full-screen layer. Pulled out through the safe area so the photo sits
+   behind the status bar and the home indicator, not only below them. */
 .bg {
   position: fixed;
   z-index: 0;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 100vh;
-  height: 100lvh;
+  top: calc(-1 * env(safe-area-inset-top, 0px));
+  right: calc(-1 * env(safe-area-inset-right, 0px));
+  bottom: calc(-1 * env(safe-area-inset-bottom, 0px));
+  left: calc(-1 * env(safe-area-inset-left, 0px));
   pointer-events: none;
   background-color: #f7b32b;
   background-image: url("../images/fzia-background-portrait.webp");
@@ -82,7 +76,11 @@ button:disabled { cursor: not-allowed; }
 .shell {
   max-width: 460px;
   margin: 0 auto;
-  padding: 12px 16px 32px;
+  padding:
+    calc(12px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(32px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
   position: relative;
   z-index: 1;
 }
@@ -769,7 +767,11 @@ input::placeholder { color: rgba(115, 82, 131, 0.55); }
   .shell {
     max-width: none;
     margin: 0 28px 0 320px;
-    padding: 22px 8px 48px;
+    padding:
+      calc(22px + env(safe-area-inset-top, 0px))
+      calc(8px + env(safe-area-inset-right, 0px))
+      calc(48px + env(safe-area-inset-bottom, 0px))
+      calc(8px + env(safe-area-inset-left, 0px));
   }
   .shell:not(:has(.scan-home)) { max-width: 760px; }
   .header { display: none; }
@@ -868,5 +870,5 @@ input::placeholder { color: rgba(115, 82, 131, 0.55); }
 }
 
 @media (min-width: 800px) and (max-width: 1023px) {
-  .shell { padding-top: 28px; }
+  .shell { padding-top: calc(28px + env(safe-area-inset-top, 0px)); }
 }

@@ -25,7 +25,7 @@ import {
   groupById,
   groupForQuery,
   groupItems,
-  getPack,
+  getItemPacks,
   getPrefs,
   getSheetStatus,
   getTesting,
@@ -34,6 +34,9 @@ import {
   listContainers,
   lookupBarcode,
   parsePack,
+  positivePack,
+  resolvePacks,
+  describePackCount,
   searchCatalog,
   pieces,
   plural,
@@ -45,7 +48,7 @@ import {
   saveContainer,
   saveCount,
   saveMeasure,
-  savePackSize,
+  saveItemPacks,
   onSheetRecovered,
   savePiecesPer10,
   saveQuickGroup,
@@ -90,15 +93,17 @@ const state = {
   item: null,
   justMatched: false,
   boxes: "",
+  bags: "",
   loose: "",
-  per: "",
-  showBoxes: false,
+  bagSize: "",
+  boxSize: "",
+  editPacks: false,
   countField: "loose",
   lb: "",
   oz: "",
   weightField: "lb",
   q1: 0,
-  packUnit: "box",
+  packWord: "box",
   countInstead: false,
   measure: "",
   measureNext: "",
@@ -147,9 +152,12 @@ function storeName(id) {
 
 function resetEntry() {
   state.boxes = "";
+  state.bags = "";
   state.loose = "";
-  state.per = "";
-  state.showBoxes = false;
+  state.bagSize = "";
+  state.boxSize = "";
+  state.editPacks = false;
+  state.packWord = "box";
   state.countField = "loose";
   state.lb = "";
   state.oz = "";
@@ -159,29 +167,41 @@ function resetEntry() {
   state.backName = "";
 }
 
-function namedPack() {
-  return state.item ? parsePack(state.item.name) : null;
-}
-
 function packsAllowed() {
   return state.section !== "Front";
 }
 
-function usingBoxes() {
-  return packsAllowed() && (namedPack() != null || state.showBoxes);
+function savedPacks() {
+  if (!state.store || !state.item) return null;
+  return getItemPacks(state.store, state.item.name);
 }
 
-function packSize() {
-  const named = namedPack();
-  if (named) return named.size;
-  if (state.showBoxes) return Number(state.per || 0);
-  return 0;
+function knownPacks() {
+  if (!state.item) return { bag: null, box: null, word: "box" };
+  return resolvePacks(state.item.name, savedPacks());
 }
 
-function packWord() {
-  const named = namedPack();
-  if (named) return named.word;
-  return state.packUnit === "bag" ? "bag" : "box";
+function boxWord() {
+  const word = state.packWord;
+  if (!word || word === "bag") return "box";
+  return word;
+}
+
+function capWord(word, n) {
+  const text = Number(n) === 1 ? word : plural(word);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function enteredBagSize() {
+  return positivePack(exprNumber(state.bagSize));
+}
+
+function enteredBoxSize() {
+  return positivePack(exprNumber(state.boxSize));
+}
+
+function usingPacks() {
+  return packsAllowed() && (state.editPacks || enteredBagSize() != null || enteredBoxSize() != null);
 }
 
 function filteredItems() {
@@ -283,7 +303,7 @@ function scriptUpdateHtml() {
   return `
     <div class="note script-update">
       <strong>Your sheet script needs an update.</strong>
-      The groups on the sheet cannot load until the script is the new one.
+      Bag and box sizes stay on this phone until the script is the new one.
       Open the Apps Script project, select everything in Code.gs, and paste in the new file.
       Then Deploy → Manage deployments → the pencil → Version: New version → Deploy.
       The link and PIN stay the same. Come back here and tap Reload from sheet.
@@ -1051,9 +1071,17 @@ function itemBanner() {
     </div>`;
 }
 
+function countSideLabel() {
+  if (!packsAllowed() || !state.item) return "pieces";
+  const packs = knownPacks();
+  if (packs.bag && packs.box) return "bags + boxes";
+  if (packs.bag) return "bags + loose";
+  if (packs.box) return plural(packs.word || "box") + " + loose";
+  return "pieces";
+}
+
 function kindScreen() {
-  const named = namedPack();
-  const countSide = state.section === "Front" || !named ? "pieces" : plural(named.word) + " + loose";
+  const countSide = countSideLabel();
   const backs = state.item ? backOptions(state.store, state.item.name) : [];
   const container = state.section === "Back" && backs.length
     ? `<button class="btn" data-action="kind-container"><span>Container</span><span class="side">how full</span></button>`
@@ -1129,54 +1157,104 @@ function exprNumber(text) {
   return parsed.ok ? parsed.value : null;
 }
 
-function countScreen() {
-  const named = namedPack();
-  const using = usingBoxes();
+function sizeTextOk(text, size) {
+  return String(text || "").trim() === "" || size != null;
+}
+
+function packMath() {
+  const using = usingPacks();
+  const perBag = enteredBagSize();
+  const perBox = enteredBoxSize();
+  const nBags = exprNumber(state.bags);
   const nBoxes = exprNumber(state.boxes);
   const nLoose = exprNumber(state.loose);
-  const nPer = exprNumber(state.per);
-  const size = named ? packSize() : (using ? nPer : 0);
-  const word = packWord();
-  const ready = nBoxes != null && nLoose != null && (!using || named || nPer != null);
-  const total = ready ? (using ? nBoxes * size : 0) + nLoose : null;
-  const canSave = ready && Number.isFinite(total) && (using
-    ? String(state.boxes).trim() !== "" || String(state.loose).trim() !== "" || String(state.per).trim() !== ""
-    : String(state.loose).trim() !== "");
+  const ready = nLoose != null && (!using || (nBags != null && nBoxes != null));
+  const sizesOk = sizeTextOk(state.bagSize, perBag) && sizeTextOk(state.boxSize, perBox);
+  const bagsText = String(state.bags).trim();
+  const boxesText = String(state.boxes).trim();
+  const looseText = String(state.loose).trim();
+  const missingSize = using && ((bagsText && perBag == null) || (boxesText && perBox == null));
+  let total = null;
+  if (ready && sizesOk && !missingSize) {
+    total = using
+      ? (perBag ? (nBags || 0) * perBag : 0) + (perBox ? (nBoxes || 0) * perBox : 0) + (nLoose || 0)
+      : nLoose;
+  }
+  const touched = using ? bagsText || boxesText || looseText : looseText;
+  return {
+    using,
+    perBag,
+    perBox,
+    nBags,
+    nBoxes,
+    nLoose,
+    total,
+    canSave: total != null && touched !== "" && Number.isFinite(total),
+  };
+}
+
+function packRow(active, value, label, hint, field) {
+  return `
+    <button type="button" class="field pack-row ${active ? "on" : ""}" data-action="field" data-field="${field}">
+      <span class="lbl">${esc(label)}${hint ? `<span class="hint">${esc(hint)}</span>` : ""}</span>
+      <span class="num">${esc(value || "0")}</span>
+    </button>`;
+}
+
+function countScreen() {
+  const math = packMath();
   const looseLive = exprLive(state.loose);
-  const boxLive = exprLive(state.boxes);
-  const perLive = exprLive(state.per);
-  const activeLive = state.countField === "boxes" ? boxLive : state.countField === "per" ? perLive : looseLive;
-  const perField = !named && using
+  const activeText = {
+    bags: state.bags,
+    boxes: state.boxes,
+    loose: state.loose,
+    bagSize: state.bagSize,
+    boxSize: state.boxSize,
+  }[state.countField] || "";
+  const activeLive = /[+\-x×/()]/.test(String(activeText)) ? exprLive(activeText) : "";
+  const word = boxWord();
+  const rows = [];
+  if (math.perBag) rows.push(packRow(state.countField === "bags", state.bags, "Bags", " · " + formatNumber(math.perBag) + " each", "bags"));
+  if (math.perBox) rows.push(packRow(state.countField === "boxes", state.boxes, capWord(word, 2), " · " + formatNumber(math.perBox) + " each", "boxes"));
+  if (math.using && (math.perBag || math.perBox)) {
+    rows.push(packRow(state.countField === "loose", state.loose, "Loose pieces", "", "loose"));
+  }
+  const equation = describePackCount({
+    bags: math.nBags,
+    perBag: math.perBag,
+    boxes: math.nBoxes,
+    perBox: math.perBox,
+    loose: math.nLoose,
+    packWord: word,
+  });
+  const totalLine = math.total == null
+    ? `<div class="piece-total"><div class="eq">Finish the math</div></div>`
+    : `<div class="piece-total" id="exprTotal">${equation ? `<div class="eq">${esc(equation)}</div>` : ""}<strong>${esc(formatNumber(math.total))} pcs</strong></div>`;
+  const editor = math.using
     ? `
-      <div class="unit-row" role="group" aria-label="Box or bag">
-        <button type="button" class="btn ${state.packUnit === "bag" ? "" : "selected"}" data-action="pack-unit" data-unit="box" aria-pressed="${state.packUnit === "bag" ? "false" : "true"}">Box</button>
-        <button type="button" class="btn ${state.packUnit === "bag" ? "selected" : ""}" data-action="pack-unit" data-unit="bag" aria-pressed="${state.packUnit === "bag" ? "true" : "false"}">Bag</button>
-      </div>
-      ${fieldButton(state.countField === "per", state.per, "How many in a pack", "per")}
-      ${state.countField === "per" && perLive ? `<p class="math">${esc(perLive)}</p>` : ""}`
-    : "";
-  const editor = using
-    ? `
-      ${perField}
-      <div class="fields">
-        ${fieldButton(state.countField === "boxes", state.boxes, "Full " + plural(word) + (size ? " (" + formatNumber(size) + " each)" : ""), "boxes")}
-        ${fieldButton(state.countField === "loose", state.loose, "Loose", "loose")}
-      </div>
-      ${activeLive && state.countField !== "per" ? `<p class="math">${esc(activeLive)}</p>` : ""}
-      <div class="math">${total == null ? "Finish the math" : esc(formatNumber(nBoxes)) + " × " + esc(formatNumber(size)) + " + " + esc(formatNumber(nLoose)) + " = <strong>" + esc(formatNumber(total)) + " pcs</strong>"}</div>`
+      ${state.editPacks ? `
+        <p class="sub">How many pieces are in each? Leave one blank if you don't use it.</p>
+        <div class="fields">
+          ${fieldButton(state.countField === "bagSize", state.bagSize, "In a bag", "bagSize")}
+          ${fieldButton(state.countField === "boxSize", state.boxSize, "In a " + word, "boxSize")}
+        </div>` : ""}
+      ${rows.length ? `<div class="pack-rows">${rows.join("")}</div>` : ""}
+      ${activeLive && state.countField !== "bagSize" && state.countField !== "boxSize" ? `<p class="math">${esc(activeLive)}</p>` : ""}
+      ${rows.length ? totalLine : ""}
+      <div class="center"><button class="btn link" data-action="edit-packs">${state.editPacks ? "Done" : "Edit bag and box sizes"}</button></div>`
     : `
       <div class="muted">How many pieces?</div>
       <div class="figure" id="exprFigure">${esc(state.loose || "0")}</div>
       <p class="math" id="exprLive">${looseLive ? esc(looseLive) : ""}</p>
       <input id="countExpr" class="expr" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Or type 3 x 6" value="${esc(state.loose)}">
-      ${total == null ? "" : `<div class="math" id="exprTotal"><strong>${esc(formatNumber(total))} pcs</strong></div>`}
-      ${packsAllowed() ? `<div class="center"><button class="btn link" data-action="use-boxes">Counting packs?</button></div>` : ""}`;
+      ${math.total == null ? "" : `<div class="math" id="exprTotal"><strong>${esc(formatNumber(math.total))} pcs</strong></div>`}
+      ${packsAllowed() ? `<div class="center"><button class="btn link" data-action="edit-packs">Bags or boxes?</button></div>` : ""}`;
   return `
     ${backButton("Back")}
     ${itemBanner()}
     ${editor}
     ${numPad(false, true)}
-    <button class="btn primary save" data-action="save-count" ${canSave ? "" : "disabled"}>${state.editingId != null ? "Update" : "Save"}</button>`;
+    <button class="btn primary save" data-action="save-count" ${math.canSave ? "" : "disabled"}>${state.editingId != null ? "Update" : "Save"}</button>`;
 }
 
 function weightScreen() {
@@ -1777,21 +1855,43 @@ function savePer10() {
   render();
 }
 
+function loadPackFields() {
+  if (!packsAllowed() || !state.item) return;
+  const packs = knownPacks();
+  state.packWord = packs.word || "box";
+  state.bagSize = packs.bag ? String(packs.bag) : "";
+  state.boxSize = packs.box ? String(packs.box) : "";
+  if (packs.bag && !packs.box) state.countField = "bags";
+  else if (packs.box && !packs.bag) state.countField = "boxes";
+  else if (packs.bag && packs.box) state.countField = "bags";
+}
+
+function sizesMatch(perBag, perBox, other) {
+  const bag = other && other.bag ? other.bag : null;
+  const box = other && other.box ? other.box : null;
+  return perBag === bag && perBox === box;
+}
+
+function commitPackSizes() {
+  if (!packsAllowed() || !state.store || !state.item) return;
+  if (!sizeTextOk(state.bagSize, enteredBagSize()) || !sizeTextOk(state.boxSize, enteredBoxSize())) return;
+  const perBag = enteredBagSize();
+  const perBox = enteredBoxSize();
+  const named = parsePack(state.item.name);
+  const fromName = {
+    bag: named && named.word === "bag" ? named.size : null,
+    box: named && named.word !== "bag" ? named.size : null,
+  };
+  const stored = savedPacks();
+  if (!stored && sizesMatch(perBag, perBox, fromName)) return;
+  if (stored && stored.explicit && sizesMatch(perBag, perBox, stored)) return;
+  if (stored && !stored.explicit && sizesMatch(perBag, perBox, resolvePacks(state.item.name, stored))) return;
+  saveItemPacks(state.store, state.item.name, perBag, perBox);
+}
+
 function startCount() {
   resetEntry();
-  const named = packsAllowed() ? namedPack() : null;
-  const custom = packsAllowed() && state.store && state.item ? getPack(state.store, state.item.name) : null;
-  if (named) {
-    state.packUnit = named.word === "bag" ? "bag" : "box";
-    state.countField = "boxes";
-  } else if (custom) {
-    state.per = String(custom.size);
-    state.packUnit = custom.unit;
-    state.showBoxes = true;
-    state.countField = "boxes";
-  } else {
-    state.packUnit = "box";
-  }
+  loadPackFields();
   state.screen = "count";
   render();
 }
@@ -2014,28 +2114,25 @@ function saveMeasureScreen() {
 }
 
 function countTotal() {
-  const size = usingBoxes() ? (namedPack() ? packSize() : exprNumber(state.per)) : 0;
-  const nBoxes = exprNumber(state.boxes);
-  const nLoose = exprNumber(state.loose);
-  if (nLoose == null || nBoxes == null || (usingBoxes() && !namedPack() && size == null)) return null;
-  if (usingBoxes() && Number.isFinite(size)) return nBoxes * size + nLoose;
-  return nLoose;
+  const math = packMath();
+  return math.canSave ? math.total : null;
 }
 
 function countPayload(count, extra) {
-  const named = namedPack();
-  const size = usingBoxes() ? (named ? packSize() : exprNumber(state.per)) : 0;
-  const nBoxes = exprNumber(state.boxes) || 0;
-  const nLoose = exprNumber(state.loose) || 0;
-  const packed = usingBoxes() && nBoxes !== 0 && size > 0;
-  if (packed && !named && state.store && state.item) {
-    savePackSize(state.store, state.item.name, size, packWord());
-  }
+  const math = packMath();
+  const nBags = math.nBags || 0;
+  const nBoxes = math.nBoxes || 0;
+  const nLoose = math.nLoose || 0;
+  const word = boxWord();
+  if (math.using) commitPackSizes();
+  const bags = math.using && nBags !== 0 && math.perBag ? { bags: nBags, perBag: math.perBag } : {};
+  const boxes = math.using && nBoxes !== 0 && math.perBox ? { boxes: nBoxes, perBox: math.perBox, packWord: word } : {};
   return {
     kind: "count",
     count,
     loose: nLoose,
-    ...(packed ? { boxes: nBoxes, perBox: size, packWord: packWord() } : {}),
+    ...bags,
+    ...boxes,
     ...extra,
   };
 }
@@ -2098,12 +2195,18 @@ function padPress(key) {
       value = state.oz;
       set = (next) => { state.oz = next; };
     }
+  } else if (state.countField === "bags") {
+    value = state.bags;
+    set = (next) => { state.bags = next; };
   } else if (state.countField === "boxes") {
     value = state.boxes;
     set = (next) => { state.boxes = next; };
-  } else if (state.countField === "per") {
-    value = state.per;
-    set = (next) => { state.per = next; };
+  } else if (state.countField === "bagSize") {
+    value = state.bagSize;
+    set = (next) => { state.bagSize = next; };
+  } else if (state.countField === "boxSize") {
+    value = state.boxSize;
+    set = (next) => { state.boxSize = next; };
   } else {
     value = state.loose;
     set = (next) => { state.loose = next; };
@@ -2185,16 +2288,20 @@ function startEdit(id) {
   resetEntry();
   if (entry.kind === "count") {
     state.countInstead = entry.frontFull === true || entry.frontFull === false;
-    if (entry.packWord === "bag" || entry.packWord === "box") state.packUnit = entry.packWord;
-    const named = packsAllowed() ? parsePack(state.item.name) : null;
+    loadPackFields();
     state.loose = entry.loose !== undefined && entry.loose !== null ? String(entry.loose) : String(entry.count ?? "");
-    if (named && entry.boxes) state.boxes = String(entry.boxes);
-    if (!named && packsAllowed() && entry.perBox) {
-      state.per = String(entry.perBox);
-      state.showBoxes = true;
-      if (entry.boxes) state.boxes = String(entry.boxes);
+    if (packsAllowed()) {
+      if (entry.packWord && entry.packWord !== "bag") state.packWord = entry.packWord;
+      if (entry.perBag) state.bagSize = String(entry.perBag);
+      if (entry.perBox && entry.packWord !== "bag") state.boxSize = String(entry.perBox);
+      if (entry.packWord === "bag" && entry.perBox && !entry.perBag) state.bagSize = String(entry.perBox);
+      if (entry.bags) state.bags = String(entry.bags);
+      if (entry.packWord === "bag" && entry.boxes && !entry.bags) state.bags = String(entry.boxes);
+      else if (entry.boxes) state.boxes = String(entry.boxes);
     }
-    state.countField = named || (packsAllowed() && entry.perBox) ? "boxes" : "loose";
+    if (state.bags) state.countField = "bags";
+    else if (state.boxes) state.countField = "boxes";
+    else state.countField = state.bagSize || state.boxSize ? "loose" : "loose";
     state.screen = "count";
   } else if (entry.kind === "weight") {
     if (entry.perOz && !state.item.perOz) state.item = { ...state.item, perOz: entry.perOz };
@@ -2446,14 +2553,20 @@ function onClick(event) {
     case "pad":
       padPress(button.dataset.key);
       break;
-    case "use-boxes":
-      state.showBoxes = true;
-      state.countField = "per";
-      if (state.packUnit !== "bag") state.packUnit = "box";
-      render();
-      break;
-    case "pack-unit":
-      state.packUnit = button.dataset.unit === "bag" ? "bag" : "box";
+    case "edit-packs":
+      if (!packsAllowed()) break;
+      if (state.editPacks) {
+        commitPackSizes();
+        state.editPacks = false;
+        if (!enteredBagSize() && !enteredBoxSize()) state.countField = "loose";
+        else if (state.countField === "bagSize" || state.countField === "boxSize") {
+          state.countField = enteredBagSize() ? "bags" : "boxes";
+        }
+      } else {
+        state.editPacks = true;
+        if (!enteredBagSize()) state.countField = "bagSize";
+        else if (!enteredBoxSize()) state.countField = "boxSize";
+      }
       render();
       break;
     case "save-count":

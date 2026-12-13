@@ -153,7 +153,9 @@ The barcodes spreadsheet has a tab named **Bin Items**. Column A is a short name
 
 Paste `apps-script/Code.gs` and deploy a **New version** before staff use this. The phone cannot read the Bin Items tab until that version is published. The link and PIN stay the same.
 
-When a product name does not say how many pieces are in a pack, staff can enter that number and choose **Box** or **Bag**. The phone remembers it. It is also saved on a tab named **Pack Sizes** in the barcodes spreadsheet, with columns Store, Item, Size, and Unit. The product name on the month tab is not changed. The script creates that tab the first time someone saves a pack size, if it is not there yet. **Don't save new items** keeps the choice on the phone and does not write the tab.
+An item can have pieces in a bag, pieces in a box, both with different numbers, or neither. On the count screen, tap **Bags or boxes?** Leave a size blank if that item does not use it. Bags multiply by the bag size, boxes multiply by the box size, and the phone shows the total pieces. A product name that already says a size, such as `(36/box)`, still counts that way. So does an older **Pack Sizes** row that only has one size.
+
+Those sizes are saved on a tab named **Pack Sizes** in the barcodes spreadsheet. The columns are Store, Item, Size, Unit, Pieces per bag, and Pieces per box. Size and Unit stay for older rows. The script adds the two new columns the first time a size is saved after you paste the new `Code.gs` and deploy it. The product name on the month tab is not changed. The script creates the tab the first time someone saves a pack size, if it is not there yet. **Don't save new items** keeps the choice on the phone and does not write the tab. Paste `Code.gs` and deploy a **New version** before both sizes need to be stored on the sheet. Until then, the phone still remembers them.
 
 ## Update the script before staff weigh a new item
 

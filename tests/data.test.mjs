@@ -22,6 +22,11 @@ import {
   recordScriptVersion,
   getPack,
   getPackSize,
+  getItemPacks,
+  resolvePacks,
+  mergePackRow,
+  saveItemPacks,
+  describePackCount,
   getPendingSheetRows,
   itemMatchesQuery,
   lookupBarcode,
@@ -407,6 +412,54 @@ describe("counting math", { concurrency: false }, () => {
     assert.equal(pieces({ kind: "bin", q1: 4, fullBin: null }), null);
   });
 
+  test("a name or an old sheet row still has one pack size", () => {
+    assert.deepEqual(resolvePacks("Giant Smarties (36/box)", null), { bag: null, box: 36, word: "box" });
+    assert.deepEqual(resolvePacks("Tootsie Roll Midgees (360/bag)", null), { bag: 360, box: null, word: "box" });
+    assert.deepEqual(resolvePacks("Dum Dum Pops", { size: 48, unit: "bag" }), { bag: 48, box: null, word: "box" });
+    assert.deepEqual(
+      resolvePacks("Giant Smarties (36/box)", { size: 12, unit: "bag" }),
+      { bag: 12, box: 36, word: "box" },
+    );
+  });
+
+  test("bag and box sizes on one item stay separate", () => {
+    assert.deepEqual(
+      resolvePacks("Giant Smarties (36/box)", { bag: 10, box: 24, explicit: true }),
+      { bag: 10, box: 24, word: "box" },
+    );
+    assert.deepEqual(
+      resolvePacks("Giant Smarties (36/box)", { bag: null, box: null, explicit: true }),
+      { bag: null, box: null, word: "box" },
+    );
+    assert.equal(
+      describePackCount({ bags: 2, perBag: 10, boxes: 1, perBox: 24, loose: 3, packWord: "box" }),
+      "2 bags × 10 + 1 box × 24 + 3 loose",
+    );
+    assert.equal(
+      describeEntry({ kind: "count", boxes: 2, perBox: 36, loose: 3, packWord: "box" }),
+      "2 boxes × 36 + 3 loose",
+    );
+  });
+
+  test("an older sheet row does not wipe a second size saved on the phone", () => {
+    const kept = mergePackRow(
+      { bag: 10, box: 24, explicit: true },
+      { store: "WPR", item: "Rings", size: 24, unit: "box" },
+    );
+    assert.deepEqual(kept, { bag: 10, box: 24, explicit: true });
+    assert.deepEqual(
+      mergePackRow(null, { store: "WPR", item: "Rings", size: 24, unit: "box" }),
+      { bag: null, box: 24, explicit: false },
+    );
+    assert.deepEqual(
+      mergePackRow(
+        { bag: 10, box: 24, explicit: true },
+        { store: "WPR", item: "Rings", size: 24, unit: "box", bag: 10, box: 24 },
+      ),
+      { bag: 10, box: 24, explicit: true },
+    );
+  });
+
   test("entry text describes the way it was counted", () => {
     assert.equal(
       describeEntry({ kind: "count", boxes: 2, perBox: 36, loose: 3, packWord: "box" }),
@@ -553,6 +606,11 @@ describe("local session", { concurrency: false }, () => {
     assert.deepEqual(getPack("WPR", "Samurai Sword"), { size: 6, unit: "box" });
     assert.deepEqual(savePackSize("CPR", "flarp Noise Putty", 48, "bag"), { size: 48, unit: "bag" });
     assert.deepEqual(getPack("CPR", "flarp Noise Putty"), { size: 48, unit: "bag" });
+    assert.deepEqual(saveItemPacks("WPR", "Rings", 10, 24), { bag: 10, box: 24 });
+    assert.deepEqual(getItemPacks("WPR", "Rings"), { bag: 10, box: 24, explicit: true });
+    assert.deepEqual(saveItemPacks("CPR", "Only Bags", 15, null), { bag: 15, box: null });
+    assert.equal(getPackSize("CPR", "Only Bags"), 15);
+    assert.deepEqual(getPack("CPR", "Only Bags"), { size: 15, unit: "bag" });
   });
 });
 

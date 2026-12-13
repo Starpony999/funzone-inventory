@@ -29,8 +29,9 @@ export const STORES = [
 export const SECTIONS = ["Front", "Back", "Break Room"];
 
 // The phone expects at least this Apps Script. Older deployments omit
-// quickGroups, so Reload from sheet cannot see Cassidy's group edits.
-export const EXPECTED_SCRIPT_VERSION = 2;
+// bag and box columns on Pack Sizes, so both sizes stay on the phone
+// until Cassidy pastes Code.gs and deploys a new version.
+export const EXPECTED_SCRIPT_VERSION = 3;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -618,6 +619,9 @@ function enqueue(job) {
       if (job.action === "savePackSize") {
         existing.size = job.size;
         existing.unit = job.unit;
+        existing.bag = job.bag;
+        existing.box = job.box;
+        existing.clear = !!job.clear;
       }
       if (job.action === "saveContainer") {
         existing.lb = job.lb;
@@ -853,6 +857,120 @@ export function parsePack(name) {
   return { size: Number(m[1]), word: m[2].toLowerCase() };
 }
 
+// A blank, zero, or fraction is not a pack size. Pieces in a bag or box are whole numbers.
+export function positivePack(value) {
+  if (value == null || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  return n;
+}
+
+// Stored packs are either the old single size ({ size, unit } or a number)
+// or an explicit bag and box pair. explicit means those two numbers are the
+// whole story, including a blank one. A legacy record fills only its own unit.
+export function packRecord(value) {
+  if (value == null || value === "") return null;
+  if (typeof value === "number") {
+    const box = positivePack(value);
+    return box ? { bag: null, box, explicit: false } : null;
+  }
+  if (typeof value !== "object") return null;
+  const hasBag = Object.prototype.hasOwnProperty.call(value, "bag");
+  const hasBox = Object.prototype.hasOwnProperty.call(value, "box");
+  if (hasBag || hasBox || value.explicit === true) {
+    return {
+      bag: positivePack(value.bag),
+      box: positivePack(value.box),
+      explicit: value.explicit !== false,
+    };
+  }
+  const size = positivePack(value.size);
+  if (!size) return null;
+  if (value.unit === "bag") return { bag: size, box: null, explicit: false };
+  return { bag: null, box: size, explicit: false };
+}
+
+// Name first, then a saved size. A legacy sheet row fills one unit and leaves
+// the other (often the one printed in the name) alone. An explicit save
+// replaces both, so a blank stays blank.
+export function resolvePacks(name, saved) {
+  const named = parsePack(name);
+  let bag = null;
+  let box = null;
+  let word = "box";
+  if (named) {
+    if (named.word === "bag") bag = named.size;
+    else {
+      box = named.size;
+      word = named.word || "box";
+    }
+  }
+  const record = packRecord(saved);
+  if (!record) return { bag, box, word };
+  if (record.explicit) return { bag: record.bag, box: record.box, word };
+  if (record.bag != null) bag = record.bag;
+  if (record.box != null) box = record.box;
+  return { bag, box, word };
+}
+
+export function packFromSheetRow(row) {
+  if (!row || typeof row !== "object") return null;
+  const hasBag = Object.prototype.hasOwnProperty.call(row, "bag");
+  const hasBox = Object.prototype.hasOwnProperty.call(row, "box");
+  if (hasBag || hasBox) {
+    let bag = positivePack(row.bag);
+    let box = positivePack(row.box);
+    if (bag == null && box == null) {
+      const size = positivePack(row.size);
+      if (size) {
+        if (row.unit === "bag") bag = size;
+        else box = size;
+      }
+    }
+    return { bag, box, explicit: true, legacy: false };
+  }
+  const size = positivePack(row.size);
+  if (!size) return null;
+  if (row.unit === "bag") return { bag: size, box: null, explicit: false, legacy: true };
+  return { bag: null, box: size, explicit: false, legacy: true };
+}
+
+// A sheet row from an older script has Size and Unit only. Keep a second
+// size that is already on the phone, because that script can store just one.
+export function mergePackRow(localValue, row) {
+  const incoming = packFromSheetRow(row);
+  if (!incoming) return null;
+  if (incoming.legacy) {
+    const local = packRecord(localValue);
+    if (local && local.explicit && (local.bag || local.box)) {
+      return {
+        bag: incoming.bag != null ? incoming.bag : local.bag,
+        box: incoming.box != null ? incoming.box : local.box,
+        explicit: true,
+      };
+    }
+  }
+  if (!incoming.bag && !incoming.box) return null;
+  return { bag: incoming.bag, box: incoming.box, explicit: !incoming.legacy || incoming.explicit };
+}
+
+export function describePackCount(e) {
+  if (!e) return "";
+  const bits = [];
+  if (e.bags && e.perBag) {
+    const n = Number(e.bags);
+    bits.push(formatNumber(n) + " " + (n === 1 ? "bag" : "bags") + " × " + formatNumber(e.perBag));
+  }
+  if (e.boxes && e.perBox) {
+    const n = Number(e.boxes);
+    const word = e.packWord || "box";
+    bits.push(formatNumber(n) + " " + (n === 1 ? word : plural(word)) + " × " + formatNumber(e.perBox));
+  }
+  if (!bits.length) return "";
+  bits.push(formatNumber(e.loose || 0) + " loose");
+  return bits.join(" + ");
+}
+
 export function plural(word) {
   return word === "box" ? "boxes" : word + "s";
 }
@@ -1006,10 +1124,8 @@ export function describeEntry(e) {
       return "Count " + formatNumber(e.gross) + " − front " + formatNumber(e.frontCount) + " = " + formatNumber(e.count);
     }
     if (e.containerNote) return e.containerNote;
-    if (e.boxes && e.perBox) {
-      const w = e.packWord || "box";
-      return formatNumber(e.boxes) + " " + (e.boxes === 1 ? w : plural(w)) + " × " + formatNumber(e.perBox) + " + " + formatNumber(e.loose || 0) + " loose";
-    }
+    const packed = describePackCount(e);
+    if (packed) return packed;
     return "Counted";
   }
   if (e.kind === "weight") {
@@ -1493,7 +1609,7 @@ function cleanEntry(e) {
     perOz: e.perOz ?? null,
     kind: e.kind,
   };
-  for (const key of ["count", "boxes", "loose", "perBox", "packWord", "lb", "oz", "q1", "q2", "gross", "frontCount", "container", "containerNote", "tareLb", "tareOz", "grossLb", "grossOz"]) {
+  for (const key of ["count", "bags", "perBag", "boxes", "loose", "perBox", "packWord", "lb", "oz", "q1", "q2", "gross", "frontCount", "container", "containerNote", "tareLb", "tareOz", "grossLb", "grossOz"]) {
     if (e[key] !== undefined && e[key] !== null && e[key] !== "") out[key] = e[key];
   }
   if (e.frontFull === true || e.frontFull === false) out.frontFull = e.frontFull;
@@ -1627,14 +1743,20 @@ export function clearSession() {
   writeJSON(KEYS.session, session);
 }
 
+export function getItemPacks(store, itemName) {
+  const record = packRecord(readPacks()[store + ":" + itemName]);
+  if (!record) return null;
+  return { bag: record.bag, box: record.box, explicit: record.explicit };
+}
+
 export function getPack(store, itemName) {
-  const value = readPacks()[store + ":" + itemName];
-  if (typeof value === "number" && value > 0) return { size: value, unit: "box" };
-  if (value && typeof value === "object") {
-    const size = Number(value.size);
-    if (size > 0) return { size, unit: value.unit === "bag" ? "bag" : "box" };
+  const record = packRecord(readPacks()[store + ":" + itemName]);
+  if (!record || (!record.bag && !record.box)) return null;
+  if (record.bag && record.box) {
+    return { size: record.box, unit: "box", bag: record.bag, box: record.box };
   }
-  return null;
+  if (record.bag) return { size: record.bag, unit: "bag" };
+  return { size: record.box, unit: "box" };
 }
 
 export function getPackSize(store, itemName) {
@@ -1642,18 +1764,25 @@ export function getPackSize(store, itemName) {
   return pack ? pack.size : null;
 }
 
+function writePackRecord(store, name, record) {
+  const packs = readPacks();
+  packs[store + ":" + name] = record;
+  mem.packs = packs;
+  writeJSON(KEYS.packs, packs);
+}
+
 // Remember how many pieces are in one pack, and whether that pack is a box or a bag.
 // Written to the Pack Sizes tab unless Testing mode is blocking new-item saves.
 export function savePackSize(store, itemName, size, unit) {
   const name = String(itemName || "").trim();
-  const count = typeof size === "number" ? size : Number(size);
-  if (!name || (store !== "WPR" && store !== "CPR")) return null;
-  if (!Number.isSafeInteger(count) || count <= 0) return null;
+  const count = positivePack(size);
+  if (!name || (store !== "WPR" && store !== "CPR") || !count) return null;
   const word = unit === "bag" ? "bag" : "box";
-  const packs = readPacks();
-  packs[store + ":" + name] = { size: count, unit: word };
-  mem.packs = packs;
-  writeJSON(KEYS.packs, packs);
+  writePackRecord(store, name, {
+    bag: word === "bag" ? count : null,
+    box: word === "bag" ? null : count,
+    explicit: true,
+  });
   if (sheetEnabled() && !getTesting().skipItems) {
     enqueue({
       action: "savePackSize",
@@ -1661,9 +1790,50 @@ export function savePackSize(store, itemName, size, unit) {
       item: name,
       size: count,
       unit: word,
+      bag: word === "bag" ? count : "",
+      box: word === "bag" ? "" : count,
     });
   }
   return { size: count, unit: word };
+}
+
+// Save pieces in a bag and pieces in a box. Either one may be blank.
+// A name-only size is left on the phone until Cassidy changes it.
+export function saveItemPacks(store, itemName, bag, box) {
+  const name = String(itemName || "").trim();
+  const perBag = positivePack(bag);
+  const perBox = positivePack(box);
+  if (!name || (store !== "WPR" && store !== "CPR")) return null;
+  const key = store + ":" + name;
+  const had = packRecord(readPacks()[key]);
+  writePackRecord(store, name, { bag: perBag, box: perBox, explicit: true });
+  if (sheetEnabled() && !getTesting().skipItems) {
+    if (!perBag && !perBox) {
+      if (had) {
+        enqueue({
+          action: "savePackSize",
+          store,
+          item: name,
+          clear: true,
+          bag: "",
+          box: "",
+          size: "",
+          unit: "",
+        });
+      }
+    } else {
+      enqueue({
+        action: "savePackSize",
+        store,
+        item: name,
+        size: perBox || perBag,
+        unit: perBox ? "box" : "bag",
+        bag: perBag || "",
+        box: perBox || "",
+      });
+    }
+  }
+  return { bag: perBag, box: perBox };
 }
 
 function readContainers() {
@@ -1839,9 +2009,10 @@ function applyPackSizes(rows) {
   for (const row of rows || []) {
     const store = row && (row.store === "CPR" ? "CPR" : row.store === "WPR" ? "WPR" : "");
     const name = String(row && row.item || "").trim();
-    const size = Number(row && row.size);
-    if (!store || !name || !size) continue;
-    packs[store + ":" + name] = { size, unit: row.unit === "bag" ? "bag" : "box" };
+    if (!store || !name) continue;
+    const merged = mergePackRow(packs[store + ":" + name], row);
+    if (!merged) continue;
+    packs[store + ":" + name] = merged;
   }
   mem.packs = packs;
   writeJSON(KEYS.packs, packs);

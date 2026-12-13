@@ -66,7 +66,7 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 
 // Bump this when the app needs a new paste-and-deploy. The phone compares it
 // with EXPECTED_SCRIPT_VERSION in js/data.js.
-var SCRIPT_VERSION = 2;
+var SCRIPT_VERSION = 3;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -546,9 +546,40 @@ function saveMeasure_(body, col) {
   return { ok: true, pieces: pieces, tab: sheet.getName() };
 }
 
-// Pack size is not part of the item name. It lives on a Pack Sizes tab in the
-// barcodes spreadsheet: Store, Item, Size, Unit. A missing tab is created
-// on the first save. Reading a missing tab returns nothing and does not fail.
+// Pack sizes live on a Pack Sizes tab in the barcodes spreadsheet.
+// Store, Item, Size, and Unit are the original single size (a box or a bag).
+// Pieces per bag (column E) and Pieces per box (column F) hold both sizes.
+// A row that only has Size and Unit still counts as that one size.
+// A missing tab is created on the first save. Reading a missing tab returns
+// nothing and does not fail.
+function packWhole_(value) {
+  if (value === "" || value == null) return null;
+  var n = Number(value);
+  if (!isFinite(n) || n <= 0 || Math.round(n) !== n) return null;
+  return n;
+}
+
+function ensurePackSheet_(ss) {
+  var sheet = ss.getSheetByName("Pack Sizes");
+  if (!sheet) {
+    sheet = ss.insertSheet("Pack Sizes");
+    sheet.getRange(1, 1, 1, 6).setValues([[
+      "Store", "Item", "Size", "Unit", "Pieces per bag", "Pieces per box"
+    ]]);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  var bagHeader = String(sheet.getRange(1, 5).getValue() || "").replace(/^\s+|\s+$/g, "");
+  var boxHeader = String(sheet.getRange(1, 6).getValue() || "").replace(/^\s+|\s+$/g, "");
+  if (!bagHeader) sheet.getRange(1, 5).setValue("Pieces per bag");
+  if (!boxHeader) sheet.getRange(1, 6).setValue("Pieces per box");
+  var width = sheet.getLastColumn();
+  if (width < 4) {
+    sheet.getRange(1, 1, 1, 4).setValues([["Store", "Item", "Size", "Unit"]]);
+  }
+  return sheet;
+}
+
 function readPackSizes_() {
   var ss;
   try {
@@ -558,51 +589,95 @@ function readPackSizes_() {
   }
   var sheet = ss.getSheetByName("Pack Sizes");
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+  var width = Math.min(Math.max(sheet.getLastColumn(), 4), 6);
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   var rows = [];
   for (var i = 0; i < values.length; i++) {
     var store = String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toUpperCase();
     var item = String(values[i][1] || "").replace(/^\s+|\s+$/g, "");
-    var size = Number(values[i][2]);
-    if ((store !== "WPR" && store !== "CPR") || !item || !isFinite(size) || size <= 0) continue;
+    if ((store !== "WPR" && store !== "CPR") || !item) continue;
+    var bag = width >= 5 ? packWhole_(values[i][4]) : null;
+    var box = width >= 6 ? packWhole_(values[i][5]) : null;
+    var size = packWhole_(values[i][2]);
     var unit = String(values[i][3] || "").replace(/^\s+|\s+$/g, "").toLowerCase() === "bag" ? "bag" : "box";
-    rows.push({ store: store, item: item, size: size, unit: unit });
+    // Columns E and F are the new pair. A row that never filled them still
+    // has the old single Size and Unit, and the phone may already know the
+    // other size. Leave bag and box off the reply so that other size stays.
+    if (bag == null && box == null) {
+      if (!size) continue;
+      rows.push({ store: store, item: item, size: size, unit: unit });
+      continue;
+    }
+    rows.push({
+      store: store,
+      item: item,
+      size: box || bag,
+      unit: box ? "box" : "bag",
+      bag: bag,
+      box: box
+    });
   }
   return rows;
+}
+
+function findPackRow_(sheet, store, name) {
+  var last = sheet.getLastRow();
+  if (last < 2) return 0;
+  var values = sheet.getRange(2, 1, last - 1, 2).getDisplayValues();
+  var wanted = name.toLowerCase();
+  for (var i = 0; i < values.length; i++) {
+    var rowStore = String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toUpperCase();
+    var rowItem = String(values[i][1] || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+    if (rowStore === store && rowItem === wanted) return i + 2;
+  }
+  return 0;
 }
 
 function savePackSize_(body) {
   var store = body.store === "CPR" ? "CPR" : body.store === "WPR" ? "WPR" : "";
   var name = String(body.item || "").replace(/^\s+|\s+$/g, "");
-  var size = Number(body.size);
-  var unit = String(body.unit || "").toLowerCase() === "bag" ? "bag" : "box";
-  if (!store || !name || !isFinite(size) || size <= 0 || Math.round(size) !== size) {
-    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one pack." };
+  if (!store || !name) {
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
   }
   var ss = SpreadsheetApp.openById(BARCODES_ID);
-  var sheet = ss.getSheetByName("Pack Sizes");
-  if (!sheet) {
-    sheet = ss.insertSheet("Pack Sizes");
-    sheet.getRange(1, 1, 1, 4).setValues([["Store", "Item", "Size", "Unit"]]);
-    sheet.setFrozenRows(1);
+  var sheet = ensurePackSheet_(ss);
+  var found = findPackRow_(sheet, store, name);
+  if (body.clear) {
+    if (!found) return { ok: true, cleared: true, tab: "Pack Sizes" };
+    sheet.getRange(found, 3, 1, 4).setValues([["", "", "", ""]]);
+    return { ok: true, cleared: true, row: found, tab: "Pack Sizes" };
   }
-  var last = sheet.getLastRow();
-  var found = 0;
-  if (last >= 2) {
-    var values = sheet.getRange(2, 1, last - 1, 2).getDisplayValues();
-    var wanted = name.toLowerCase();
-    for (var i = 0; i < values.length; i++) {
-      var rowStore = String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toUpperCase();
-      var rowItem = String(values[i][1] || "").replace(/^\s+|\s+$/g, "").toLowerCase();
-      if (rowStore === store && rowItem === wanted) {
-        found = i + 2;
-        break;
-      }
+  var sentBag = body.bag != null;
+  var sentBox = body.box != null;
+  var bag = sentBag ? packWhole_(body.bag) : null;
+  var box = sentBox ? packWhole_(body.box) : null;
+  if (!sentBag && !sentBox) {
+    var legacy = packWhole_(body.size);
+    if (!legacy) {
+      return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
+    }
+    if (String(body.unit || "").toLowerCase() === "bag") {
+      bag = legacy;
+      sentBag = true;
+    } else {
+      box = legacy;
+      sentBox = true;
     }
   }
-  var dest = found || Math.max(last, 1) + 1;
-  sheet.getRange(dest, 1, 1, 4).setValues([[store, name, size, unit]]);
-  return { ok: true, row: dest, tab: "Pack Sizes" };
+  var existingBag = found ? sheet.getRange(found, 5).getValue() : "";
+  var existingBox = found ? sheet.getRange(found, 6).getValue() : "";
+  var writeBag = sentBag ? (bag || "") : existingBag;
+  var writeBox = sentBox ? (box || "") : existingBox;
+  var bagN = packWhole_(writeBag);
+  var boxN = packWhole_(writeBox);
+  if (!bagN && !boxN) {
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
+  }
+  var size = boxN || bagN;
+  var unit = boxN ? "box" : "bag";
+  var dest = found || Math.max(sheet.getLastRow(), 1) + 1;
+  sheet.getRange(dest, 1, 1, 6).setValues([[store, name, size, unit, bagN || "", boxN || ""]]);
+  return { ok: true, row: dest, tab: "Pack Sizes", bag: bagN, box: boxN };
 }
 
 function barcodesBook_() {

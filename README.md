@@ -6,7 +6,7 @@ Live site: https://starpony999.github.io/funzone-inventory/
 
 Staff pick a store and a section (Front, Back, or Break Room), scan a barcode with the phone camera, and enter a count. The section stays put until they change it from the menu. The first time a barcode is unknown, they pick the item once and that phone remembers it. If the search matches nothing, they can add it as a new product: confirm the name and barcode, then enter the ticket value.
 
-Counts can be pieces (full boxes plus loose, using the pack size in the item name), weight in pounds and ounces, or — in Front only — how full the bin is. Cottleville asks about a second bin. The session list shows the piece total for each entry and a combined total when the same item was counted in more than one section. Counting the same item twice in one section asks whether to add the new count or replace the earlier one.
+Counts can be pieces, including bags and boxes when an item has those sizes, weight in pounds and ounces, or — in Front only — how full the bin is. Cottleville asks about a second bin. The session list shows the piece total for each entry and a combined total when the same item was counted in more than one section. Counting the same item twice in one section asks whether to add the new count or replace the earlier one.
 
 ## Google Sheet
 

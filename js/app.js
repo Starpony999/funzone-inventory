@@ -62,7 +62,7 @@ import {
   undoBarcodeLink,
   whenSheetIdle,
 } from "./data.js";
-import { cameraIsOn, holdCamera, resumeCamera, setOnCode, startCamera, stopCamera } from "./scanner.js";
+import { cameraIsOn, resumeCamera, setOnCode, startCamera, stopCamera } from "./scanner.js";
 
 const app = document.getElementById("app");
 
@@ -210,40 +210,26 @@ function dupSectionNow() {
   return state.dupSection || state.section;
 }
 
-const CAMERA_FLOW = new Set([
-  "kind", "count", "weight", "container", "new-container",
-  "back-type", "back-fill", "back-full", "back-more",
-  "bin", "bin2", "bin2ask", "front-full", "measure", "per10",
-  "pick", "new-name", "new-confirm", "new-tickets",
-]);
-
 function cameraNext() {
   if (state.cameraDismissed || !state.fromCamera) return "stop";
   if (state.screen === "scan") return "show";
-  if (CAMERA_FLOW.has(state.screen)) return "park";
   return "stop";
 }
 
 function render() {
   const live = document.getElementById("camWrap");
   const keep = !!(live && cameraIsOn());
-  if (keep) live.remove();
+  const next = cameraNext();
+  if (keep && next === "show") live.remove();
+  else if (keep) stopCamera();
   app.innerHTML = shell();
   window.scrollTo(0, 0);
   document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm));
   const fresh = document.getElementById("camWrap");
-  const next = cameraNext();
   if (keep && next === "show" && fresh) {
     fresh.replaceWith(live);
-    resumeCamera();
-  } else if (keep && next === "park") {
-    if (fresh) fresh.remove();
-    document.body.appendChild(live);
-    holdCamera();
-  } else if (keep) {
-    document.body.appendChild(live);
-    stopCamera();
-  } else if (next === "show") {
+    if (live.hidden || live.classList.contains("parked")) resumeCamera();
+  } else if (next === "show" && !cameraIsOn()) {
     startCamera();
   }
   if (state.screen === "scan") paintSuggestions();

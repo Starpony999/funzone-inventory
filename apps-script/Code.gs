@@ -66,7 +66,10 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 
 // Bump this when the app needs a new paste-and-deploy. The phone compares it
 // with EXPECTED_SCRIPT_VERSION in js/data.js.
-var SCRIPT_VERSION = 5;
+// Version 6 returns each item's current Front, Back, Break Room, weight,
+// bin, and Total counts so the session cards can show the sheet, including
+// counts other people entered.
+var SCRIPT_VERSION = 6;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -293,6 +296,7 @@ function getCatalog_(body) {
     tab: sheet.getName(),
     spreadsheet: ss.getName(),
     items: readItems_(sheet),
+    locations: readLocations_(sheet),
     barcodes: readBarcodes_(),
     binItems: readBinItems_(),
     packSizes: readPackSizes_(),
@@ -311,16 +315,85 @@ function readItems_(sheet) {
     var name = String(values[i][0] || "").replace(/\s+$/g, "").replace(/^\s+/g, "");
     if (!name) continue;
     var perOz = numOrNull_(values[i][3]); // D
+    var counts = countsFromRow_(values[i]);
     items.push({
       row: i + 2,
       name: name,
       tickets: numOrNull_(values[i][1]),
       perOz: perOz != null && perOz > 0 ? perOz : null,
       fullBin: positiveCount_(values[i][19]), // T
-      frontCount: positiveCount_(values[i][8]) // I, how many in front
+      frontCount: positiveCount_(values[i][8]), // I, how many in front
+      pounds: counts.pounds,
+      ounces: counts.ounces,
+      weightPieces: counts.weightPieces,
+      howManyInFront: counts.howManyInFront,
+      front: counts.front,
+      back: counts.back,
+      breakRoom: counts.breakRoom,
+      binPieces: counts.binPieces,
+      binQuarters: counts.binQuarters,
+      total: counts.total
     });
   }
   return items;
+}
+
+// Location columns on both stores: J Front, K Back, L Break Room.
+// Headers come from row 1 so the phone can show the sheet's own names.
+function readLocations_(sheet) {
+  var headers = sheet.getRange(1, 10, 1, 3).getDisplayValues()[0];
+  var fallback = ["Front", "Back", "Break Room"];
+  var keys = ["front", "back", "breakRoom"];
+  var columns = ["J", "K", "L"];
+  var locations = [];
+  for (var i = 0; i < 3; i++) {
+    var label = String(headers[i] || "").replace(/^\s+|\s+$/g, "");
+    locations.push({
+      key: keys[i],
+      column: columns[i],
+      name: label || fallback[i]
+    });
+  }
+  return locations;
+}
+
+// Blank count cells are 0. A formula cell is read as its current value.
+function countCell_(value) {
+  if (value === "" || value == null || typeof value === "boolean") return 0;
+  var n = Number(value);
+  return isFinite(n) ? n : 0;
+}
+
+function countsFromRow_(row) {
+  var weightPieces = countCell_(row[7]); // H
+  var howManyInFront = countCell_(row[8]); // I
+  var front = countCell_(row[9]); // J
+  var back = countCell_(row[10]); // K
+  var breakRoom = countCell_(row[11]); // L
+  var binPieces = countCell_(row[12]); // M
+  var total = countCell_(row[13]); // N
+  // Older tabs, or a blank Total cell, still add up the same way the sheet does:
+  // weight pieces + how many in front + Front + Back + Break Room + bins.
+  if (!total && (weightPieces || howManyInFront || front || back || breakRoom || binPieces)) {
+    total = weightPieces + howManyInFront + front + back + breakRoom + binPieces;
+  }
+  return {
+    pounds: countCell_(row[5]),
+    ounces: countCell_(row[6]),
+    weightPieces: weightPieces,
+    howManyInFront: howManyInFront,
+    front: front,
+    back: back,
+    breakRoom: breakRoom,
+    binPieces: binPieces,
+    binQuarters: countCell_(row[20]),
+    total: total
+  };
+}
+
+function readItemCounts_(sheet, row) {
+  var values = sheet.getRange(row, 1, 1, 21).getValues()[0];
+  return countsFromRow_(values);
 }
 
 function numOrNull_(value) {
@@ -989,12 +1062,14 @@ function applyCount_(body) {
     };
   }
   var mapped = mapCountOntoRow_(sheet, row, body.section, body.delta || {});
+  SpreadsheetApp.flush();
   return {
     ok: true,
     tab: sheet.getName(),
     row: row,
     updates: mapped.updates,
-    skipped: mapped.skipped
+    skipped: mapped.skipped,
+    counts: readItemCounts_(sheet, row)
   };
 }
 

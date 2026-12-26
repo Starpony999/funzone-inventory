@@ -8,8 +8,10 @@ import {
   catalogInfo,
   catalogNeedsRefresh,
   getCounts,
+  getItemSheetCounts,
   getItems,
   getPendingSheetRows,
+  getStoreLocations,
   getTesting,
   lookupBarcode,
   onSheetRecovered,
@@ -180,6 +182,155 @@ describe("sheet cache", { concurrency: false }, () => {
     assert.equal(lookupBarcode("999000000001", "CPR").item.name, "Oh So Jelle Pets");
     assert.equal(searchCatalog("CPR", "airheads").some((item) => item.name === "Airheads Bites"), false);
     setTesting({ skipBarcodes: false });
+  });
+});
+
+describe("sheet location counts", { concurrency: false }, () => {
+  const countedItems = [
+    {
+      name: "Dum Dum Pops",
+      tickets: 20,
+      perOz: 4,
+      fullBin: 80,
+      front: 10,
+      back: 4,
+      breakRoom: 2,
+      howManyInFront: 0,
+      weightPieces: 0,
+      binPieces: 0,
+      pounds: 0,
+      ounces: 0,
+      binQuarters: 0,
+      total: 16,
+    },
+  ];
+
+  test("catalog load keeps Front, Back, Break Room, and the sheet total", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items: countedItems,
+          locations: [
+            { key: "front", column: "J", name: "Front" },
+            { key: "back", column: "K", name: "Back" },
+            { key: "breakRoom", column: "L", name: "Break Room/Cabinent" },
+          ],
+          barcodes: [],
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    const counts = getItemSheetCounts("WPR", "Dum Dum Pops");
+    assert.equal(counts.front, 10);
+    assert.equal(counts.back, 4);
+    assert.equal(counts.breakRoom, 2);
+    assert.equal(counts.total, 16);
+    assert.equal(getStoreLocations("WPR")[2].name, "Break Room/Cabinent");
+  });
+
+  test("an older script without location counts leaves the cards on this phone's session", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return { ok: true, tab: "WPR - Dec 2026", items: [{ name: "Dum Dum Pops", tickets: 20 }], barcodes: [] };
+      }
+      return { ok: true, updates: { J: 6 }, skipped: [] };
+    });
+    await refreshStore("WPR");
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops"), null);
+    saveCount({
+      store: "WPR", section: "Front", item: "Dum Dum Pops", kind: "count", count: 6, loose: 6,
+    });
+    await whenSheetIdle();
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops"), null);
+    assert.equal(getCounts()[0].count, 6);
+  });
+
+  test("saving, editing, and removing stay in sync with the sheet and do not double-count", async () => {
+    let front = 10;
+    let back = 4;
+    let breakRoom = 2;
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items: [{
+            ...countedItems[0],
+            front, back, breakRoom, total: front + back + breakRoom,
+          }],
+          barcodes: [],
+        };
+      }
+      if (payload.action === "applyCount") {
+        const pieces = Number(payload.delta.pieces) || 0;
+        if (payload.section === "Front") front += pieces;
+        if (payload.section === "Back") back += pieces;
+        if (payload.section === "Break Room") breakRoom += pieces;
+        return {
+          ok: true,
+          updates: {},
+          skipped: [],
+          counts: {
+            front, back, breakRoom,
+            howManyInFront: 0, weightPieces: 0, binPieces: 0,
+            pounds: 0, ounces: 0, binQuarters: 0,
+            total: front + back + breakRoom,
+          },
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    const saved = saveCount({
+      store: "WPR", section: "Front", item: "Dum Dum Pops", kind: "count", count: 6, loose: 6,
+    });
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").front, 16);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 22);
+    await whenSheetIdle();
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").front, 16);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 22);
+
+    saveCount({
+      id: saved.id,
+      store: "WPR", section: "Front", item: "Dum Dum Pops", kind: "count", count: 3, loose: 3,
+    });
+    await whenSheetIdle();
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").front, 13);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 19);
+
+    removeCount(saved.id);
+    await whenSheetIdle();
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").front, 10);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").back, 4);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 16);
+
+    front = 12;
+    back = 9;
+    await refreshStore("WPR");
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").front, 12);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").back, 9);
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 23);
+  });
+
+  test("Don't save counts adds this phone's line on top of the sheet without changing the sheet cache", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return { ok: true, tab: "WPR - Dec 2026", items: countedItems, barcodes: [] };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    setTesting({ skipCounts: true });
+    saveCount({
+      store: "WPR", section: "Back", item: "Dum Dum Pops", kind: "count", count: 5, loose: 5,
+    });
+    await whenSheetIdle();
+    assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").back, 4);
+    assert.equal(getCounts()[0].sheetSync, "skipped");
+    setTesting({ skipCounts: false });
   });
 });
 
@@ -507,7 +658,11 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
-    assert.match(src, /var SCRIPT_VERSION = 5/);
+    assert.match(src, /var SCRIPT_VERSION = 6/);
+    assert.match(src, /locations: readLocations_\(sheet\)/);
+    assert.match(src, /counts: readItemCounts_\(sheet, row\)/);
+    assert.match(src, /front: counts.front/);
+    assert.match(src, /breakRoom: counts.breakRoom/);
     assert.match(src, /action === "copyStoreName"/);
     assert.match(src, /body.perOz/);
     assert.match(src, /Pieces per inner/);

@@ -204,6 +204,10 @@ On the barcodes spreadsheet, the tab **Quick Count Groups** lists the buttons un
 
 Squishmallows and Plush use Counter. The others use Circles. Plush leaves out Squishmallows and Melissa & Doug so a product is only on one list.
 
+## Session cards and the sheet totals
+
+Paste `apps-script/Code.gs` and deploy a **New version** so the session cards can read Front, Back, Break Room, and the item Total from the month tab. Until that version is published, the cards still add up only the counts saved on that phone. The link and PIN stay the same.
+
 ## When you change the script later
 
 1. Apps Script → **Deploy** → **Manage deployments**.

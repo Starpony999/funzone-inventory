@@ -289,6 +289,29 @@ try {
   assert.match(await text(page), /735 pcs/);
   await shot(page, "12-session-phone");
 
+  const removeId = await page.$eval('[data-action="remove"]', (el) => el.dataset.id);
+  const removeSelector = `[data-action="remove"][data-id="${removeId}"]`;
+  await click(page, removeSelector);
+  await see(page, "Are you sure?");
+  await see(page, "Cancel");
+  await shot(page, "12b-remove-confirm");
+  await click(page, '.dialog [data-action="cancel-remove"]');
+  await page.waitForFunction(() => !document.body.innerText.includes("Are you sure?"));
+  assert.equal(await page.$(removeSelector) != null, true);
+  assert.match(await text(page), /735 pcs/);
+
+  await click(page, removeSelector);
+  await see(page, "Are you sure?");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.body.innerText.includes("Are you sure?"));
+  assert.equal(await page.$(removeSelector) != null, true);
+
+  await click(page, removeSelector);
+  await see(page, "Are you sure?");
+  await page.mouse.click(8, 80);
+  await page.waitForFunction(() => !document.body.innerText.includes("Are you sure?"));
+  assert.equal(await page.$(removeSelector) != null, true);
+
   const phoneOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   assert.equal(phoneOverflow, false);
 
@@ -296,8 +319,19 @@ try {
   await shot(page, "13-session-desktop");
   const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   assert.equal(desktopOverflow, false);
+  await click(page, removeSelector);
+  await see(page, "Are you sure?");
+  await click(page, '.dialog [data-action="cancel-remove"]');
+  await page.waitForFunction(() => !document.body.innerText.includes("Are you sure?"));
+  assert.equal(await page.$(removeSelector) != null, true);
 
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await click(page, removeSelector);
+  await see(page, "Are you sure?");
+  await click(page, '[data-action="confirm-remove"]');
+  await page.waitForFunction((selector) => !document.querySelector(selector), { timeout: 5000 }, removeSelector);
+  assert.equal((await text(page)).includes("Are you sure?"), false);
+
   await click(page, '[data-action="menu"]');
   await click(page, '[data-action="clear-session"]');
   await see(page, "Start a new session?");

@@ -130,6 +130,7 @@ const state = {
   groupPicks: {},
   groupConfirm: false,
   groupForm: null,
+  groupsOpen: false,
   fromCamera: false,
   cameraDismissed: false,
   confirmClear: false,
@@ -244,14 +245,15 @@ function cameraNext() {
   return "stop";
 }
 
-function render() {
+function render(keepScroll) {
   const live = document.getElementById("camWrap");
   const keep = !!(live && cameraIsOn());
   const next = cameraNext();
+  const y = keepScroll ? window.scrollY : 0;
   if (keep && next === "show") live.remove();
   else if (keep) stopCamera();
   app.innerHTML = shell();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, y);
   document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm));
   const fresh = document.getElementById("camWrap");
   if (keep && next === "show" && fresh) {
@@ -518,7 +520,8 @@ function scanScreen() {
     ? ""
     : `<p class="block-warn">The camera only works on a secure page (https). Search by name or barcode instead.</p>`;
   const stripes = BARS.map((width) => `<i style="width:${width * 2}px"></i>`).join("");
-  const groups = groupsForStore(state.store).map((group) => {
+  const storeGroups = groupsForStore(state.store);
+  const groups = storeGroups.map((group) => {
     const chip = group.style === "counter" ? "+ / − counter" : "Tap circles";
     return `
       <div class="group-tile">
@@ -529,6 +532,7 @@ function scanScreen() {
         <button type="button" class="group-edit" data-action="edit-group" data-group="${esc(group.id)}">Edit</button>
       </div>`;
   }).join("");
+  const groupCount = storeGroups.length;
   return `
     <div class="scan-home">
       <div class="finder" id="finder">
@@ -567,12 +571,18 @@ function scanScreen() {
       </div>
     </div>
     <h2 class="quick-head">Quick count</h2>
-    <div class="group-buttons">${groups}
-      <button type="button" class="group-add" data-action="add-group">
-        <div class="group-add-plus" aria-hidden="true">+</div>
-        <div class="group-add-title">Add a group</div>
-        <p>Name it here. It is saved on the Quick Count Groups sheet.</p>
+    <div class="group-menu${state.groupsOpen ? " open" : ""}">
+      <button type="button" class="group-menu-toggle" data-action="toggle-groups" aria-expanded="${state.groupsOpen ? "true" : "false"}" aria-controls="quickCountGroups">
+        <span>Quick count groups (${groupCount})</span>
+        <span class="group-menu-chevron" aria-hidden="true"></span>
       </button>
+      <div class="group-buttons" id="quickCountGroups">${groups}
+        <button type="button" class="group-add" data-action="add-group">
+          <div class="group-add-plus" aria-hidden="true">+</div>
+          <div class="group-add-title">Add a group</div>
+          <p>Name it here. It is saved on the Quick Count Groups sheet.</p>
+        </button>
+      </div>
     </div>
     ${sessionList()}`;
 }
@@ -2519,6 +2529,10 @@ function onClick(event) {
       break;
     case "open-group":
       openGroup(button.dataset.group);
+      break;
+    case "toggle-groups":
+      state.groupsOpen = !state.groupsOpen;
+      render(true);
       break;
     case "add-group":
       openGroupForm(null);

@@ -870,6 +870,29 @@ try {
   await otherPage.goto(base, { waitUntil: "networkidle0" });
   await click(otherPage, '[data-action="store"][data-store="WPR"]');
   await click(otherPage, '[data-action="section"][data-section="Back"]');
+  await otherPage.type("#typed", "nintendo");
+  await see(otherPage, "Nintendo Switch");
+  assert.equal((await text(otherPage)).includes("At CPR — tap to add to WPR"), false);
+  assert.equal((await text(otherPage)).includes("Nintendo Switch 2"), false);
+  await otherPage.$eval("#typed", (el) => {
+    el.value = "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await otherPage.type("#typed", "097138502094");
+  await click(otherPage, '[data-action="lookup"]');
+  await see(otherPage, "Which item is this?");
+  await otherPage.type("#search", "nintendo");
+  await see(otherPage, "Nintendo Switch");
+  assert.equal((await text(otherPage)).includes("At CPR — tap to add to WPR"), false);
+  assert.equal((await text(otherPage)).includes("Nintendo Switch 2"), false);
+  await otherPage.$eval("#search", (el) => {
+    el.value = "flarp";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await see(otherPage, "At CPR — tap to add to WPR");
+  await see(otherPage, "flarp Noise Putty");
+  assert.equal(await otherPage.$eval('[data-action="add-other"][data-name="flarp Noise Putty"] .ticket-num', (el) => el.textContent.trim()), "CPR");
+  await click(otherPage, '[data-action="back"]');
   await otherPage.type("#typed", "flarp");
   await see(otherPage, "No match.");
   await see(otherPage, "At CPR — tap to add to WPR");
@@ -900,6 +923,14 @@ try {
   await deskOther.goto(base, { waitUntil: "networkidle0" });
   await click(deskOther, '[data-action="store"][data-store="CPR"]');
   await click(deskOther, '[data-action="section"][data-section="Back"]');
+  await deskOther.type("#typed", "nintendo");
+  await see(deskOther, "Nintendo Switch 2");
+  assert.equal((await text(deskOther)).includes("At WPR — tap to add to CPR"), false);
+  assert.equal(await deskOther.$$eval('[data-action="add-other"]', (els) => els.length), 0);
+  await deskOther.$eval("#typed", (el) => {
+    el.value = "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await deskOther.type("#typed", "samurai");
   await see(deskOther, "At WPR — tap to add to CPR");
   await see(deskOther, "Samurai Sword");

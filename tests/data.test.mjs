@@ -147,6 +147,21 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.equal(copied.name, "flarp Noise Putty");
   });
 
+  test("other-store suggestions wait until the current store has no matches", () => {
+    assert.ok(searchCatalog("WPR", "nintendo").some((item) => item.name === "Nintendo Switch"));
+    assert.ok(searchCatalog("CPR", "nintendo").some((item) => item.name === "Nintendo Switch 2"));
+    assert.equal(searchOtherStore("WPR", "nintendo").length, 0);
+    assert.equal(searchOtherStore("CPR", "nintendo").length, 0);
+    assert.ok(searchCatalog("WPR", "laser").some((item) => /laser spin/i.test(item.name)));
+    assert.ok(searchCatalog("CPR", "laser").some((item) => /laser spin/i.test(item.name)));
+    assert.equal(searchOtherStore("WPR", "laser").length, 0);
+    assert.equal(searchOtherStore("CPR", "laser").length, 0);
+    assert.equal(searchCatalog("WPR", "flarp").length, 0);
+    assert.equal(searchOtherStore("WPR", "flarp").some((item) => item.name === "flarp Noise Putty"), true);
+    assert.equal(searchCatalog("CPR", "samurai").length, 0);
+    assert.equal(searchOtherStore("CPR", "samurai").some((item) => item.name === "Samurai Sword"), true);
+  });
+
   test("bin items match the store name, and a second bin is Cottleville only", () => {
     const rows = [{
       short: "Army men",

@@ -1075,6 +1075,7 @@ button.group-add {
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     overflow: auto;
+    padding-bottom: 20px;
   }
   .side-brand {
     display: flex;
@@ -1087,7 +1088,12 @@ button.group-add {
     margin-bottom: 22px;
   }
   .side-brand img { width: 52px; height: 52px; border-radius: 14px; }
-  .side-brand .badge.testing { margin-left: auto; }
+  .sidebar > .badge.testing {
+    align-self: flex-start;
+    margin: -10px 0 4px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
   .side-label, .sidebar .menu-label {
     font-size: 12px;
     font-weight: 750;

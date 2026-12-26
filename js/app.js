@@ -420,8 +420,8 @@ function sidebar() {
       <div class="side-brand">
         <img src="apple-touch-icon.png?v=2" alt="" width="52" height="52">
         <div>Fun Zone<br>Inventory</div>
-        ${testingOn() ? `<div class="badge testing">Testing</div>` : ""}
       </div>
+      ${testingOn() ? `<div class="badge testing">Testing</div>` : ""}
       <div class="side-label">Store</div>
       <div class="seg-row">${stores}</div>
       <div class="side-label">Section</div>
@@ -460,7 +460,7 @@ function testingModeControl() {
       <span>Testing mode</span>
       <span class="switch-ui" aria-hidden="true"></span>
     </button>
-    <p class="small menu-help">When this is on, counts, barcodes, and new items stay on this phone and are not written to the Google Sheet.</p>`;
+    <p class="small menu-help">Practice without writing to the Google Sheet.</p>`;
 }
 
 function header() {

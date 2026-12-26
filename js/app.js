@@ -312,11 +312,15 @@ function render(keepScroll) {
   const next = cameraNext();
   const holdScroll = keepScroll || (paintedScreen === state.screen && padScreen());
   const y = holdScroll ? window.scrollY : 0;
+  const sidebar = document.querySelector(".sidebar");
+  const sideY = sidebar ? sidebar.scrollTop : 0;
   paintedScreen = state.screen;
   if (keep && next === "show") live.remove();
   else if (keep) stopCamera();
   app.innerHTML = shell();
   window.scrollTo(0, y);
+  const freshSidebar = document.querySelector(".sidebar");
+  if (freshSidebar) freshSidebar.scrollTop = sideY;
   document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm || state.confirmRemove != null));
   const fresh = document.getElementById("camWrap");
   if (keep && next === "show" && fresh) {
@@ -416,6 +420,7 @@ function sidebar() {
       <div class="side-brand">
         <img src="apple-touch-icon.png?v=2" alt="" width="52" height="52">
         <div>Fun Zone<br>Inventory</div>
+        ${testingOn() ? `<div class="badge testing">Testing</div>` : ""}
       </div>
       <div class="side-label">Store</div>
       <div class="seg-row">${stores}</div>
@@ -429,8 +434,8 @@ function sidebar() {
         ${state.store ? `<button class="btn link" data-action="recent-links">Recent barcode links</button>` : ""}
         ${state.store ? `<button class="btn link" data-action="reload-sheet">Reload from sheet</button>` : ""}
         <button class="btn link" data-action="sheet-settings">Sheet connection</button>
-        ${zoomSideControl()}
         ${testingModeControl()}
+        ${zoomSideControl()}
       </div>
     </aside>`;
 }
@@ -2925,7 +2930,7 @@ function onClick(event) {
       break;
     case "testing": {
       setTesting({ on: !testingOn() });
-      state.menuOpen = true;
+      if (button.closest(".menu")) state.menuOpen = true;
       render();
       break;
     }

@@ -235,7 +235,7 @@ button:disabled { cursor: not-allowed; }
   width: 44px;
   height: 26px;
   border-radius: 999px;
-  background: var(--line-strong);
+  background: rgba(115, 82, 131, 0.28);
   position: relative;
   flex: 0 0 auto;
 }
@@ -1087,6 +1087,7 @@ button.group-add {
     margin-bottom: 22px;
   }
   .side-brand img { width: 52px; height: 52px; border-radius: 14px; }
+  .side-brand .badge.testing { margin-left: auto; }
   .side-label, .sidebar .menu-label {
     font-size: 12px;
     font-weight: 750;

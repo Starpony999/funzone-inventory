@@ -69,7 +69,10 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 // Version 6 returns each item's current Front, Back, Break Room, weight,
 // bin, and Total counts so the session cards can show the sheet, including
 // counts other people entered.
-var SCRIPT_VERSION = 6;
+// Version 7 adds a missing item to the current month tab when a count,
+// pieces-per-ounce, or bin measure is saved for that name, using Guru
+// tickets from Barcodes columns G/H when those cells have a whole number.
+var SCRIPT_VERSION = 7;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -604,7 +607,8 @@ function saveMeasure_(body, col) {
   var now = storeNow_();
   var ss = openInventory_(now.year);
   var sheet = ensureMonth_(ss, store);
-  var row = findItemRow_(sheet, body.item);
+  var ensured = ensureMonthItem_(sheet, store, body);
+  var row = ensured.row;
   if (!row) {
     return {
       ok: false,
@@ -1011,11 +1015,81 @@ function undoBarcode_(body) {
   return { ok: true, mode: "deleted", row: found };
 }
 
+function wholeTickets_(value) {
+  if (value === "" || value == null || typeof value === "boolean") return null;
+  var n = Number(String(value).replace(/,/g, "").replace(/^\s+|\s+$/g, ""));
+  if (!isFinite(n) || n < 0 || Math.round(n) !== n) return null;
+  return n;
+}
+
+function guruTickets_(store, itemName, code) {
+  var ss;
+  try {
+    ss = SpreadsheetApp.openById(BARCODES_ID);
+  } catch (err) {
+    return null;
+  }
+  var sheet = ss.getSheetByName("Barcodes");
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  var width = Math.max(sheet.getLastColumn(), 8);
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
+  var wantedCode = code ? normalizeCode_(code) : "";
+  var wantedName = collapsedName_(itemName);
+  var ticketCol = store === "CPR" ? 7 : 6;
+  var nameCol = store === "CPR" ? 2 : 1;
+  var byName = null;
+  for (var i = 0; i < values.length; i++) {
+    var rowCode = String(values[i][0] || "").replace(/[\s-]/g, "");
+    if (wantedCode && rowCode && normalizeCode_(rowCode) === wantedCode) {
+      return wholeTickets_(values[i][ticketCol]);
+    }
+    if (!byName && wantedName && collapsedName_(values[i][nameCol]) === wantedName) {
+      byName = wholeTickets_(values[i][ticketCol]);
+    }
+  }
+  return byName;
+}
+
+function ticketsForNewRow_(body, store) {
+  var fromBody = wholeTickets_(body && (body.tickets != null ? body.tickets : body.ticketValue));
+  if (fromBody != null) return fromBody;
+  return guruTickets_(store, body && (body.item || body.name), body && body.code);
+}
+
+function appendMonthItem_(sheet, name, tickets) {
+  var dest = lastItemRow_(sheet) + 1;
+  var template = templateRow_(sheet);
+  sheet.getRange(dest, 1).setValue(name);
+  if (tickets != null) sheet.getRange(dest, 2).setValue(tickets);
+  copyTotalFormulas_(sheet, template, dest);
+  return dest;
+}
+
+// Find the item on this month tab, or append it with the same formulas the
+// add-product path copies. Ticket value comes from the phone, then Guru
+// tickets on the Barcodes tab, otherwise column B stays blank.
+function ensureMonthItem_(sheet, store, body) {
+  var name = String((body && (body.item || body.name)) || "").replace(/^\s+|\s+$/g, "");
+  var row = findItemRow_(sheet, name);
+  if (row) {
+    return {
+      row: row,
+      added: false,
+      tickets: numOrNull_(sheet.getRange(row, 2).getValue())
+    };
+  }
+  if (!name) return { row: 0, added: false, tickets: null };
+  var tickets = ticketsForNewRow_(body || {}, store);
+  row = appendMonthItem_(sheet, name, tickets);
+  return { row: row, added: true, tickets: tickets };
+}
+
 function readBarcodes_() {
   var ss = SpreadsheetApp.openById(BARCODES_ID);
   var sheet = ss.getSheetByName("Barcodes");
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getDisplayValues();
+  var width = Math.max(sheet.getLastColumn(), 8);
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getDisplayValues();
   var rows = [];
   for (var i = 0; i < values.length; i++) {
     var code = String(values[i][0] || "").replace(/^\s+|\s+$/g, "");
@@ -1026,7 +1100,9 @@ function readBarcodes_() {
       CPR: String(values[i][2] || "").replace(/^\s+|\s+$/g, ""),
       addedBy: String(values[i][3] || "").replace(/^\s+|\s+$/g, ""),
       date: String(values[i][4] || "").replace(/^\s+|\s+$/g, ""),
-      notes: String(values[i][5] || "").replace(/^\s+|\s+$/g, "")
+      notes: String(values[i][5] || "").replace(/^\s+|\s+$/g, ""),
+      WPRTickets: wholeTickets_(values[i][6]),
+      CPRTickets: wholeTickets_(values[i][7])
     });
   }
   return rows;
@@ -1053,7 +1129,8 @@ function applyCount_(body) {
   var now = storeNow_();
   var ss = openInventory_(now.year);
   var sheet = ensureMonth_(ss, store);
-  var row = findItemRow_(sheet, body.item);
+  var ensured = ensureMonthItem_(sheet, store, body);
+  var row = ensured.row;
   if (!row) {
     return {
       ok: false,
@@ -1067,6 +1144,8 @@ function applyCount_(body) {
     ok: true,
     tab: sheet.getName(),
     row: row,
+    added: ensured.added,
+    tickets: ensured.tickets,
     updates: mapped.updates,
     skipped: mapped.skipped,
     counts: readItemCounts_(sheet, row)
@@ -1218,11 +1297,7 @@ function addItem_(body) {
   var sheet = ensureMonth_(ss, store);
   var existing = findItemRow_(sheet, name);
   if (existing) return { ok: true, duplicate: true, row: existing, tab: sheet.getName() };
-  var dest = lastItemRow_(sheet) + 1;
-  var template = templateRow_(sheet);
-  sheet.getRange(dest, 1).setValue(name);
-  sheet.getRange(dest, 2).setValue(tickets);
-  copyTotalFormulas_(sheet, template, dest);
+  var dest = appendMonthItem_(sheet, name, tickets);
   return { ok: true, mode: "appended", row: dest, tab: sheet.getName() };
 }
 
@@ -1244,7 +1319,8 @@ function savePerOz_(body) {
   var now = storeNow_();
   var ss = openInventory_(now.year);
   var sheet = ensureMonth_(ss, store);
-  var row = findItemRow_(sheet, body.item);
+  var ensured = ensureMonthItem_(sheet, store, body);
+  var row = ensured.row;
   if (!row) {
     return {
       ok: false,

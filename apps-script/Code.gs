@@ -75,7 +75,10 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 // Version 8 writes applyCount to the named month tab when the phone sends
 // one, skips a negative leftover aimed at an earlier month, and ignores a
 // repeated jobId so a retried save is not added twice.
-var SCRIPT_VERSION = 8;
+// Version 9 stores Pieces per inner and Pieces per case on the Barcodes tab.
+// Those sizes are shared by WPR and CPR. Pack Sizes stays as a fallback for
+// items that do not have a barcode row yet.
+var SCRIPT_VERSION = 9;
 var APPLIED_JOBS_KEY = "FZ_APPLIED_JOBS";
 var APPLIED_JOBS_MAX = 250;
 
@@ -299,6 +302,7 @@ function getCatalog_(body) {
   var now = storeNow_();
   var ss = openInventory_(now.year);
   var sheet = ensureMonth_(ss, store);
+  syncBarcodePacksFromPackSizes_();
   return {
     ok: true,
     tab: sheet.getName(),
@@ -770,41 +774,223 @@ function findPackRow_(sheet, store, name) {
   var last = sheet.getLastRow();
   if (last < 2) return 0;
   var values = sheet.getRange(2, 1, last - 1, 2).getDisplayValues();
-  var wanted = name.toLowerCase();
+  var wanted = collapsedName_(name);
   for (var i = 0; i < values.length; i++) {
     var rowStore = String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toUpperCase();
-    var rowItem = String(values[i][1] || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+    var rowItem = collapsedName_(values[i][1]);
     if (rowStore === store && rowItem === wanted) return i + 2;
   }
   return 0;
 }
 
-function savePackSize_(body) {
-  var store = body.store === "CPR" ? "CPR" : body.store === "WPR" ? "WPR" : "";
-  var name = String(body.item || "").replace(/^\s+|\s+$/g, "");
-  if (!store || !name) {
-    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
+// Inner and case sizes live on the Barcodes tab so WPR and CPR share them.
+// Headers are found by name and created after the existing columns. Columns
+// A–H are never overwritten. Pack Sizes remains the fallback for an item
+// that has no barcode row yet.
+function barcodePackColumns_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 8);
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var innerCol = 0;
+  var caseCol = 0;
+  for (var c = 0; c < headers.length; c++) {
+    var kind = packHeaderKind_(headers[c]);
+    if (kind === "inner" && !innerCol) innerCol = c + 1;
+    if (kind === "case" && !caseCol) caseCol = c + 1;
   }
-  var ss = SpreadsheetApp.openById(BARCODES_ID);
-  var sheet = ensurePackSheet_(ss);
+  return { innerCol: innerCol, caseCol: caseCol };
+}
+
+function ensureBarcodePackColumns_(sheet) {
+  var cols = barcodePackColumns_(sheet);
+  var next = Math.max(sheet.getLastColumn(), 8) + 1;
+  if (!cols.innerCol) {
+    cols.innerCol = next;
+    sheet.getRange(1, cols.innerCol).setValue("Pieces per inner");
+    next++;
+  } else if (String(sheet.getRange(1, cols.innerCol).getValue() || "") !== "Pieces per inner") {
+    sheet.getRange(1, cols.innerCol).setValue("Pieces per inner");
+  }
+  if (!cols.caseCol) {
+    cols.caseCol = next;
+    sheet.getRange(1, cols.caseCol).setValue("Pieces per case");
+  } else if (String(sheet.getRange(1, cols.caseCol).getValue() || "") !== "Pieces per case") {
+    sheet.getRange(1, cols.caseCol).setValue("Pieces per case");
+  }
+  return cols;
+}
+
+function packFromBarcodeRow_(values, cols) {
+  if (!cols || !cols.innerCol || !cols.caseCol) return { inner: null, case: null };
+  return {
+    inner: packWhole_(values[cols.innerCol - 1]),
+    case: packWhole_(values[cols.caseCol - 1])
+  };
+}
+
+function barcodeRowHasPack_(pack) {
+  return !!(pack && (pack.inner || pack.case));
+}
+
+function addAlias_(aliases, name) {
+  var trimmed = String(name || "").replace(/^\s+|\s+$/g, "");
+  if (!trimmed) return;
+  var key = collapsedName_(trimmed);
+  for (var i = 0; i < aliases.length; i++) {
+    if (collapsedName_(aliases[i]) === key) return;
+  }
+  aliases.push(trimmed);
+}
+
+function aliasMatch_(aliases, name) {
+  var wanted = collapsedName_(name);
+  if (!wanted) return false;
+  for (var i = 0; i < aliases.length; i++) {
+    if (collapsedName_(aliases[i]) === wanted) return true;
+  }
+  return false;
+}
+
+// Match by barcode when the phone sent one, and by either store's item name.
+// Extra barcode rows for the same product stay in the set so a save keeps
+// every matching row in sync.
+function findBarcodePackRows_(sheet, name, code) {
+  var last = sheet.getLastRow();
+  if (last < 2) return { rows: [], aliases: [] };
+  var width = Math.max(sheet.getLastColumn(), 3);
+  var values = sheet.getRange(2, 1, last - 1, width).getDisplayValues();
+  var wantedCode = code ? normalizeCode_(String(code).replace(/[\s-]/g, "")) : "";
+  var aliases = [];
+  addAlias_(aliases, name);
+  var seed = [];
+  for (var i = 0; i < values.length; i++) {
+    var rowCode = String(values[i][0] || "").replace(/[\s-]/g, "");
+    var wpr = String(values[i][1] || "").replace(/^\s+|\s+$/g, "");
+    var cpr = String(values[i][2] || "").replace(/^\s+|\s+$/g, "");
+    var codeHit = wantedCode && rowCode && normalizeCode_(rowCode) === wantedCode;
+    var nameHit = aliasMatch_(aliases, wpr) || aliasMatch_(aliases, cpr);
+    if (!codeHit && !nameHit) continue;
+    seed.push(i);
+    addAlias_(aliases, wpr);
+    addAlias_(aliases, cpr);
+  }
+  var rows = [];
+  var seen = {};
+  for (var s = 0; s < seed.length; s++) seen[seed[s]] = true;
+  var grew = true;
+  while (grew) {
+    grew = false;
+    for (var r = 0; r < values.length; r++) {
+      if (seen[r]) continue;
+      var rowWpr = String(values[r][1] || "").replace(/^\s+|\s+$/g, "");
+      var rowCpr = String(values[r][2] || "").replace(/^\s+|\s+$/g, "");
+      if (!aliasMatch_(aliases, rowWpr) && !aliasMatch_(aliases, rowCpr)) continue;
+      seen[r] = true;
+      grew = true;
+      addAlias_(aliases, rowWpr);
+      addAlias_(aliases, rowCpr);
+    }
+  }
+  for (var key in seen) {
+    if (Object.prototype.hasOwnProperty.call(seen, key)) rows.push(Number(key) + 2);
+  }
+  rows.sort(function (a, b) { return a - b; });
+  return { rows: rows, aliases: aliases };
+}
+
+function readBarcodePack_(sheet, row, cols) {
+  var inner = cols.innerCol ? sheet.getRange(row, cols.innerCol).getValue() : "";
+  var box = cols.caseCol ? sheet.getRange(row, cols.caseCol).getValue() : "";
+  return { inner: packWhole_(inner), case: packWhole_(box) };
+}
+
+function writeBarcodePackRow_(sheet, row, cols, inner, box) {
+  sheet.getRange(row, cols.innerCol).setValue(inner || "");
+  sheet.getRange(row, cols.caseCol).setValue(box || "");
+}
+
+function findPackRowsAnyStore_(sheet, aliases) {
+  var last = sheet.getLastRow();
+  var rows = [];
+  if (last < 2) return rows;
+  var values = sheet.getRange(2, 1, last - 1, 2).getDisplayValues();
+  for (var i = 0; i < values.length; i++) {
+    if (aliasMatch_(aliases, values[i][1])) rows.push(i + 2);
+  }
+  return rows;
+}
+
+function packFromPackSizeRows_(rows, aliases) {
+  var inner = null;
+  var box = null;
+  var complete = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (!aliasMatch_(aliases, rows[i].item)) continue;
+    var recInner = packWhole_(rows[i].inner != null ? rows[i].inner : rows[i].bag);
+    var recCase = packWhole_(rows[i].case != null ? rows[i].case : rows[i].box);
+    if (recInner == null && recCase == null) {
+      var size = packWhole_(rows[i].size);
+      if (!size) continue;
+      if (isInnerUnit_(rows[i].unit)) recInner = size;
+      else recCase = size;
+    }
+    if (recInner && recCase && !complete) complete = { inner: recInner, case: recCase };
+    if (inner == null && recInner) inner = recInner;
+    if (box == null && recCase) box = recCase;
+  }
+  if (complete) return complete;
+  if (inner || box) return { inner: inner, case: box };
+  return null;
+}
+
+function packFromPackSizeSheet_(aliases) {
+  return packFromPackSizeRows_(readPackSizes_(), aliases);
+}
+
+function writePackSizeRows_(ss, store, name, aliases, inner, box, clear, appendIfMissing) {
+  var sheet = ss.getSheetByName("Pack Sizes");
+  if (!sheet && (clear || !appendIfMissing)) return 0;
+  if (!sheet) sheet = ensurePackSheet_(ss);
+  else migratePackLabels_(sheet);
   var cols = packSizeColumns_(sheet);
-  var found = findPackRow_(sheet, store, name);
-  if (body.clear) {
-    if (!found) return { ok: true, cleared: true, tab: "Pack Sizes" };
-    sheet.getRange(found, 3, 1, 2).setValues([["", ""]]);
-    sheet.getRange(found, cols.innerCol).setValue("");
-    sheet.getRange(found, cols.caseCol).setValue("");
-    return { ok: true, cleared: true, row: found, tab: "Pack Sizes" };
+  var found = findPackRowsAnyStore_(sheet, aliases);
+  if (clear) {
+    for (var i = 0; i < found.length; i++) {
+      sheet.getRange(found[i], 3, 1, 2).setValues([["", ""]]);
+      sheet.getRange(found[i], cols.innerCol).setValue("");
+      sheet.getRange(found[i], cols.caseCol).setValue("");
+    }
+    return found.length;
   }
+  var size = box || inner;
+  var unit = box ? "case" : "inner";
+  if (!found.length) {
+    if (!appendIfMissing) return 0;
+    var dest = Math.max(sheet.getLastRow(), 1) + 1;
+    sheet.getRange(dest, 1, 1, 4).setValues([[store, name, size, unit]]);
+    sheet.getRange(dest, cols.innerCol).setValue(inner || "");
+    sheet.getRange(dest, cols.caseCol).setValue(box || "");
+    return dest;
+  }
+  for (var r = 0; r < found.length; r++) {
+    var rowStore = String(sheet.getRange(found[r], 1).getDisplayValue() || "").replace(/^\s+|\s+$/g, "").toUpperCase();
+    var rowItem = String(sheet.getRange(found[r], 2).getDisplayValue() || "").replace(/^\s+|\s+$/g, "") || name;
+    if (rowStore !== "WPR" && rowStore !== "CPR") rowStore = store;
+    sheet.getRange(found[r], 1, 1, 4).setValues([[rowStore, rowItem, size, unit]]);
+    sheet.getRange(found[r], cols.innerCol).setValue(inner || "");
+    sheet.getRange(found[r], cols.caseCol).setValue(box || "");
+  }
+  return found[0];
+}
+
+function parsePackSave_(body) {
+  if (body.clear) return { clear: true, inner: null, case: null };
   var sentBag = body.bag != null || body.inner != null;
   var sentBox = body.box != null || body.case != null;
   var bag = sentBag ? packWhole_(body.inner != null && body.inner !== "" ? body.inner : body.bag) : null;
   var box = sentBox ? packWhole_(body.case != null && body.case !== "" ? body.case : body.box) : null;
   if (!sentBag && !sentBox) {
     var legacy = packWhole_(body.size);
-    if (!legacy) {
-      return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
-    }
+    if (!legacy) return { error: true };
     if (isInnerUnit_(body.unit)) {
       bag = legacy;
       sentBag = true;
@@ -813,22 +999,146 @@ function savePackSize_(body) {
       sentBox = true;
     }
   }
-  var existingBag = found ? sheet.getRange(found, cols.innerCol).getValue() : "";
-  var existingBox = found ? sheet.getRange(found, cols.caseCol).getValue() : "";
-  var writeBag = sentBag ? (bag || "") : existingBag;
-  var writeBox = sentBox ? (box || "") : existingBox;
-  var bagN = packWhole_(writeBag);
-  var boxN = packWhole_(writeBox);
-  if (!bagN && !boxN) {
+  return { clear: false, sentBag: sentBag, sentBox: sentBox, inner: bag, case: box };
+}
+
+function mergedPackWrite_(parsed, existingInner, existingCase) {
+  var inner = parsed.sentBag ? parsed.inner : existingInner;
+  var box = parsed.sentBox ? parsed.case : existingCase;
+  return { inner: packWhole_(inner), case: packWhole_(box) };
+}
+
+function savePackSize_(body) {
+  var store = body.store === "CPR" ? "CPR" : body.store === "WPR" ? "WPR" : "";
+  var name = String(body.item || "").replace(/^\s+|\s+$/g, "");
+  if (!store || !name) {
     return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
   }
-  var size = boxN || bagN;
-  var unit = boxN ? "case" : "inner";
-  var dest = found || Math.max(sheet.getLastRow(), 1) + 1;
-  sheet.getRange(dest, 1, 1, 4).setValues([[store, name, size, unit]]);
-  sheet.getRange(dest, cols.innerCol).setValue(bagN || "");
-  sheet.getRange(dest, cols.caseCol).setValue(boxN || "");
-  return { ok: true, row: dest, tab: "Pack Sizes", bag: bagN, box: boxN, inner: bagN, case: boxN };
+  var parsed = parsePackSave_(body);
+  if (parsed.error) {
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
+  }
+  var ss = SpreadsheetApp.openById(BARCODES_ID);
+  var barcodeSheet = ss.getSheetByName("Barcodes");
+  var matched = barcodeSheet ? findBarcodePackRows_(barcodeSheet, name, body.code) : { rows: [], aliases: [name] };
+  if (!matched.aliases.length) matched.aliases = [name];
+  if (barcodeSheet && matched.rows.length) {
+    var cols = ensureBarcodePackColumns_(barcodeSheet);
+    if (parsed.clear) {
+      for (var c = 0; c < matched.rows.length; c++) writeBarcodePackRow_(barcodeSheet, matched.rows[c], cols, "", "");
+      writePackSizeRows_(ss, store, name, matched.aliases, null, null, true, false);
+      return { ok: true, cleared: true, rows: matched.rows, tab: "Barcodes" };
+    }
+    var existing = readBarcodePack_(barcodeSheet, matched.rows[0], cols);
+    if (!barcodeRowHasPack_(existing)) {
+      var fallback = packFromPackSizeSheet_(matched.aliases);
+      if (fallback) existing = fallback;
+    }
+    var next = mergedPackWrite_(parsed, existing.inner, existing.case);
+    if (!next.inner && !next.case) {
+      return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
+    }
+    for (var w = 0; w < matched.rows.length; w++) {
+      writeBarcodePackRow_(barcodeSheet, matched.rows[w], cols, next.inner, next.case);
+    }
+    writePackSizeRows_(ss, store, name, matched.aliases, next.inner, next.case, false, false);
+    return {
+      ok: true,
+      row: matched.rows[0],
+      rows: matched.rows,
+      tab: "Barcodes",
+      bag: next.inner,
+      box: next.case,
+      inner: next.inner,
+      case: next.case
+    };
+  }
+  if (parsed.clear) {
+    writePackSizeRows_(ss, store, name, matched.aliases, null, null, true, false);
+    return { ok: true, cleared: true, tab: "Pack Sizes" };
+  }
+  var packSheet = ensurePackSheet_(ss);
+  var packCols = packSizeColumns_(packSheet);
+  var packRows = findPackRowsAnyStore_(packSheet, matched.aliases);
+  var existingInner = packRows.length ? packWhole_(packSheet.getRange(packRows[0], packCols.innerCol).getValue()) : null;
+  var existingCase = packRows.length ? packWhole_(packSheet.getRange(packRows[0], packCols.caseCol).getValue()) : null;
+  if (!existingInner && !existingCase && packRows.length) {
+    var legacySize = packWhole_(packSheet.getRange(packRows[0], 3).getValue());
+    if (legacySize) {
+      if (isInnerUnit_(packSheet.getRange(packRows[0], 4).getValue())) existingInner = legacySize;
+      else existingCase = legacySize;
+    }
+  }
+  var written = mergedPackWrite_(parsed, existingInner, existingCase);
+  if (!written.inner && !written.case) {
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
+  }
+  var dest = writePackSizeRows_(ss, store, name, matched.aliases, written.inner, written.case, false, true);
+  return {
+    ok: true,
+    row: dest,
+    tab: "Pack Sizes",
+    bag: written.inner,
+    box: written.case,
+    inner: written.inner,
+    case: written.case
+  };
+}
+
+// Copy Pack Sizes onto Barcodes rows that do not have inner or case yet, so
+// the shared sizes are visible on the Barcodes tab after this version is live.
+function syncBarcodePacksFromPackSizes_() {
+  var ss;
+  try {
+    ss = barcodesBook_();
+  } catch (err) {
+    return;
+  }
+  var sheet = ss.getSheetByName("Barcodes");
+  if (!sheet || sheet.getLastRow() < 2) return;
+  var cols;
+  try {
+    cols = ensureBarcodePackColumns_(sheet);
+  } catch (err) {
+    return;
+  }
+  var last = sheet.getLastRow();
+  var width = Math.max(sheet.getLastColumn(), cols.innerCol, cols.caseCol, 3);
+  var values = sheet.getRange(2, 1, last - 1, width).getValues();
+  var packRows = readPackSizes_();
+  for (var i = 0; i < values.length; i++) {
+    var pack = packFromBarcodeRow_(values[i], cols);
+    if (barcodeRowHasPack_(pack)) continue;
+    var aliases = [];
+    addAlias_(aliases, values[i][1]);
+    addAlias_(aliases, values[i][2]);
+    if (!aliases.length) continue;
+    var fallback = packFromPackSizeRows_(packRows, aliases);
+    if (!fallback) continue;
+    writeBarcodePackRow_(sheet, i + 2, cols, fallback.inner, fallback.case);
+  }
+}
+
+function copyPacksOntoBarcodeRow_(sheet, row, name) {
+  if (!sheet || !row) return;
+  var cols;
+  try {
+    cols = ensureBarcodePackColumns_(sheet);
+  } catch (err) {
+    return;
+  }
+  var existing = readBarcodePack_(sheet, row, cols);
+  if (barcodeRowHasPack_(existing)) return;
+  var matched = findBarcodePackRows_(sheet, name, sheet.getRange(row, 1).getDisplayValue());
+  for (var i = 0; i < matched.rows.length; i++) {
+    if (matched.rows[i] === row) continue;
+    var sibling = readBarcodePack_(sheet, matched.rows[i], cols);
+    if (!barcodeRowHasPack_(sibling)) continue;
+    writeBarcodePackRow_(sheet, row, cols, sibling.inner, sibling.case);
+    return;
+  }
+  var fallback = packFromPackSizeSheet_(matched.aliases.length ? matched.aliases : [name]);
+  if (fallback) writeBarcodePackRow_(sheet, row, cols, fallback.inner, fallback.case);
 }
 
 // Fill this store's blank name on a Bin Items or Back Containers row.
@@ -1093,12 +1403,14 @@ function readBarcodes_() {
   var ss = SpreadsheetApp.openById(BARCODES_ID);
   var sheet = ss.getSheetByName("Barcodes");
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var width = Math.max(sheet.getLastColumn(), 8);
+  var cols = barcodePackColumns_(sheet);
+  var width = Math.max(sheet.getLastColumn(), 8, cols.innerCol || 0, cols.caseCol || 0);
   var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getDisplayValues();
   var rows = [];
   for (var i = 0; i < values.length; i++) {
     var code = String(values[i][0] || "").replace(/^\s+|\s+$/g, "");
     if (!code) continue;
+    var pack = packFromBarcodeRow_(values[i], cols);
     rows.push({
       code: code,
       WPR: String(values[i][1] || "").replace(/^\s+|\s+$/g, ""),
@@ -1107,7 +1419,11 @@ function readBarcodes_() {
       date: String(values[i][4] || "").replace(/^\s+|\s+$/g, ""),
       notes: String(values[i][5] || "").replace(/^\s+|\s+$/g, ""),
       WPRTickets: wholeTickets_(values[i][6]),
-      CPRTickets: wholeTickets_(values[i][7])
+      CPRTickets: wholeTickets_(values[i][7]),
+      inner: pack.inner,
+      case: pack.case,
+      bag: pack.inner,
+      box: pack.case
     });
   }
   return rows;
@@ -1355,6 +1671,7 @@ function saveBarcode_(body) {
   if (found) {
     var previousName = String(sheet.getRange(found, nameCol).getDisplayValue() || "");
     sheet.getRange(found, nameCol).setValue(name);
+    copyPacksOntoBarcodeRow_(sheet, found, name);
     return { ok: true, mode: "updated", row: found, previousName: previousName };
   }
   var dest = Math.max(last, 1) + 1;
@@ -1365,6 +1682,7 @@ function saveBarcode_(body) {
   sheet.getRange(dest, 4).setValue("Fun Zone app");
   sheet.getRange(dest, 5).setValue(Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd"));
   sheet.getRange(dest, 6).setValue(body.notes || "Matched in the app");
+  copyPacksOntoBarcodeRow_(sheet, dest, name);
   return { ok: true, mode: "appended", row: dest };
 }
 

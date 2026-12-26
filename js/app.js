@@ -162,6 +162,50 @@ function storeName(id) {
   return found ? found.name : id;
 }
 
+function monthListLabel(store) {
+  const tab = (store && catalogInfo(store).tab) || getSheetStatus().tab || "";
+  return tab || "this month's list";
+}
+
+function scriptCanAutoAdd() {
+  const version = getSheetStatus().scriptVersion;
+  return version != null && version >= 7;
+}
+
+function needsOffListTickets() {
+  if (!state.item || !state.item.offList) return false;
+  if (state.item.tickets != null) return false;
+  if (!sheetEnabled() || getTesting().skipItems) return false;
+  return !scriptCanAutoAdd();
+}
+
+function saveFailed(entry) {
+  return !!(entry && entry.sheetSync === "error");
+}
+
+function saveHeadline(entry, removed) {
+  if (removed) return "Removed";
+  if (!entry) return "Saved";
+  if (entry.sheetSync === "pending") return "Saving…";
+  if (entry.sheetSync === "error") return "Not saved to the sheet";
+  if (entry.sheetSync === "queued") return "Saved on this phone";
+  return "Saved";
+}
+
+function cameraSaveNote(entry) {
+  if (!entry) return "";
+  const name = entry.item || "the count";
+  if (entry.sheetSync === "pending") return "Saving " + name + " to the sheet…";
+  if (entry.sheetSync === "error") {
+    return "Not saved to the sheet. " + (entry.sheetError || name + " could not be written.");
+  }
+  if (entry.sheetSync === "queued") return "Saved " + name + " on this phone. The sheet didn't take it yet.";
+  if (entry.sheetSync === "local") return "Saved " + name + " on this phone.";
+  if (entry.sheetSync === "skipped") return "Saved " + name + " here. Not sent to the sheet (testing).";
+  if (entry.sheetSync === "partial") return entry.sheetError || "Part of " + name + " could not be written to the sheet.";
+  return "Saved " + name + ".";
+}
+
 function resetEntry() {
   state.boxes = "";
   state.bags = "";
@@ -316,7 +360,7 @@ function scriptUpdateHtml() {
   return `
     <div class="note script-update">
       <strong>Your sheet script needs an update.</strong>
-      Session cards cannot show Front, Back, and Break Room totals from the sheet until the script is the new one. Newest saves, including an item copied from the other store, also stay on this phone until then.
+      Session cards cannot show Front, Back, and Break Room totals from the sheet until the script is the new one. Counts for an item that is not on this month's tab also stay on this phone until then, unless the older script can add that item first.
       Open the Apps Script project, select everything in Code.gs, and paste in the new file.
       Then Deploy → Manage deployments → the pencil → Version: New version → Deploy.
       The link and PIN stay the same. Come back here and tap Reload from sheet.
@@ -330,7 +374,7 @@ function notesHtml() {
   return `
     ${scriptUpdateHtml()}
     ${showNote ? `<p class="note${note.testing ? " testing" : ""}">${esc(note.text)}</p>` : ""}
-    ${state.reloadNote ? `<p class="note">${esc(state.reloadNote)}</p>` : ""}
+    ${state.reloadNote ? `<p class="note${/^Not saved/.test(state.reloadNote) ? " fail" : ""}">${esc(state.reloadNote)}</p>` : ""}
     ${sample}`;
 }
 
@@ -451,6 +495,7 @@ function body() {
     case "new-name": return newNameScreen();
     case "new-confirm": return newConfirmScreen();
     case "new-tickets": return newTicketsScreen();
+    case "off-list-tickets": return offListTicketsScreen();
     case "kind": return kindScreen();
     case "per10": return per10Screen();
     case "count": return countScreen();
@@ -1072,6 +1117,19 @@ function newTicketsScreen() {
     <button class="btn primary save" data-action="save-new-item" ${ready ? "" : "disabled"}>Continue</button>`;
 }
 
+function offListTicketsScreen() {
+  const ready = state.ticketInput !== "";
+  const listName = monthListLabel(state.store);
+  return `
+    ${backButton("Scan again")}
+    ${itemBanner()}
+    <h1>Ticket price</h1>
+    <p class="sub">How many tickets is ${esc(state.item ? state.item.name : "this item")}? Enter a whole number so it can be added to ${esc(listName)}.</p>
+    <div class="figure">${esc(state.ticketInput || "0")}</div>
+    ${numPad(false)}
+    <button class="btn primary save" data-action="save-off-list-tickets" ${ready ? "" : "disabled"}>Continue</button>`;
+}
+
 function per10Screen() {
   const ounces = Number(state.perOzOz);
   const ready = Number(state.per10) > 0 && ounces > 0;
@@ -1106,7 +1164,7 @@ function itemBanner() {
     ? `<div class="ok">Barcode ${esc(state.pendingCode)} ${state.item.pending ? "saved for this product" : "matched"}. It will be recognized next time.</div>`
     : "";
   const offList = state.item.offList
-    ? `<div class="small warn" style="margin-top:8px">This name isn't on the Sept 2026 list, so tickets and bin size aren't set yet.</div>`
+    ? `<div class="small warn" style="margin-top:8px">This name isn't on ${esc(monthListLabel(state.store))} yet. Saving this count will add it to that tab.</div>`
     : "";
   const pending = state.item.pending
     ? `<div class="small" style="margin-top:8px">New product, saved on this phone. ${getTesting().skipItems ? "Not sent to the sheet (testing)." : "It will be added to the sheet."}</div>`
@@ -1168,6 +1226,12 @@ function landOnItem() {
   state.measure = "";
   state.measureNext = "";
   state.binStep = "";
+  if (needsOffListTickets()) {
+    state.ticketInput = "";
+    state.screen = "off-list-tickets";
+    render();
+    return;
+  }
   if (needsFrontCount()) {
     askFrontCount("bin");
     return;
@@ -1521,17 +1585,21 @@ function binAskScreen() {
 function savedScreen() {
   const last = state.entries.find((entry) => entry.id === state.lastSaved);
   const removed = state.banner === "removed" && !last;
-  const headline = removed ? "Removed" : "Saved";
+  const headline = saveHeadline(last, removed);
+  const failed = saveFailed(last);
+  const pending = !!(last && last.sheetSync === "pending");
+  const mark = failed ? "!" : pending ? "…" : "✓";
+  const markClass = failed ? "check bad" : pending ? "check wait" : "check";
   const detail = last
     ? `<div class="muted">${esc(last.item)} · ${esc(last.section)} · ${esc(formatPieces(pieces(last)))}</div>`
     : "";
   const undo = last ? `<button class="btn quiet" data-action="undo">Undo</button>` : "";
   return `
     <div class="center saved-screen" style="padding:18px 0 8px">
-      <div class="check" aria-hidden="true">✓</div>
+      <div class="${markClass}" aria-hidden="true">${mark}</div>
       <h1 class="center">${headline}</h1>
       ${detail}
-      ${state.sheetNote ? `<p class="small" style="margin-top:8px">${esc(state.sheetNote)}</p>` : ""}
+      ${state.sheetNote ? `<p class="small${failed ? " warn" : ""}" style="margin-top:8px">${esc(state.sheetNote)}</p>` : ""}
     </div>
     <div class="actions">
       <button class="btn primary" data-action="scan-next">Scan next</button>
@@ -1742,13 +1810,20 @@ function refreshSessionDom() {
 function refreshAfterSheet(savedId) {
   state.entries = getCounts();
   const fresh = state.entries.find((entry) => entry.id === savedId);
-  if (fresh) state.sheetNote = sheetNoteFor(fresh);
-  else if (getSheetStatus().error) state.sheetNote = getSheetStatus().message;
+  if (fresh) {
+    state.sheetNote = sheetNoteFor(fresh);
+    if (state.screen === "scan") state.reloadNote = cameraSaveNote(fresh);
+  } else if (getSheetStatus().error) {
+    state.sheetNote = getSheetStatus().message;
+  }
   if (state.lastSaved !== savedId) return;
   if (state.screen === "saved") render();
   else if (state.screen === "scan") {
-    if (cameraIsOn()) refreshSessionDom();
-    else render();
+    if (cameraIsOn()) {
+      const slot = document.getElementById("statusNotes");
+      if (slot) slot.innerHTML = notesHtml();
+      refreshSessionDom();
+    } else render();
   }
 }
 
@@ -1891,7 +1966,10 @@ function sheetNoteFor(entry) {
   if (entry.sheetSync === "saved") return "Saved to the sheet.";
   if (entry.sheetSync === "partial") return entry.sheetError || "Part of this count could not be written.";
   if (entry.sheetSync === "queued") return "Saved on this phone. The sheet didn't take it yet. I'll try again.";
-  if (entry.sheetSync === "error") return entry.sheetError || "The sheet didn't take that count.";
+  if (entry.sheetSync === "error") {
+    const detail = entry.sheetError || "The sheet didn't take that count.";
+    return "This count was not saved to the sheet. " + detail;
+  }
   return "";
 }
 
@@ -2013,7 +2091,7 @@ function selectKnownItem(item) {
   state.editingId = null;
   state.dupDraft = null;
   state.justMatched = false;
-  state.pendingCode = "";
+  state.pendingCode = item.offList && item.barcode ? String(item.barcode) : "";
   state.item = item;
   landOnItem();
 }
@@ -2091,6 +2169,7 @@ function chooseItem(name) {
   state.item = item;
   state.justMatched = true;
   state.nameError = "";
+  state.editingId = null;
   landOnItem();
 }
 
@@ -2101,6 +2180,14 @@ function startNewProduct() {
   state.ticketInput = "";
   state.screen = "new-name";
   render();
+}
+
+function saveOffListTickets() {
+  if (!state.item || state.ticketInput === "") return;
+  const tickets = Number(state.ticketInput);
+  if (!Number.isSafeInteger(tickets) || tickets < 0) return;
+  state.item = { ...state.item, tickets };
+  landOnItem();
 }
 
 function continueNewName() {
@@ -2133,6 +2220,7 @@ function saveNewProduct() {
   showLinkToast(saveBarcode(state.pendingCode, state.store, item.name, { pending: true }));
   state.item = getItems(state.store).find((row) => row.name === item.name) || item;
   state.justMatched = true;
+  state.editingId = null;
   landOnItem();
 }
 
@@ -2344,7 +2432,7 @@ function commit(partial, replaceIds) {
   resetEntry();
   const backToCamera = state.fromCamera && !state.cameraDismissed;
   state.screen = backToCamera ? "scan" : "saved";
-  if (backToCamera) state.reloadNote = "Saved " + (saved && saved.item ? saved.item : "the count") + ".";
+  if (backToCamera) state.reloadNote = cameraSaveNote(saved);
   render();
   const savedId = state.lastSaved;
   whenSheetIdle().then(() => refreshAfterSheet(savedId));
@@ -2454,7 +2542,7 @@ function padPress(key) {
     || countMath;
   let value = "";
   let set = () => {};
-  if (state.screen === "new-tickets") {
+  if (state.screen === "new-tickets" || state.screen === "off-list-tickets") {
     value = state.ticketInput;
     set = (next) => { state.ticketInput = next; };
   } else if (state.screen === "per10") {
@@ -2521,6 +2609,7 @@ function backTarget() {
   if (state.screen === "new-name") return "pick";
   if (state.screen === "new-confirm") return "new-name";
   if (state.screen === "new-tickets") return "new-confirm";
+  if (state.screen === "off-list-tickets") return "scan";
   if (state.screen === "per10") return "kind";
   if (state.screen === "container") return "weight";
   if (state.screen === "new-container") return "container";
@@ -2575,6 +2664,12 @@ function startEdit(id) {
   state.justMatched = false;
   state.dupDraft = null;
   resetEntry();
+  if (needsOffListTickets()) {
+    state.ticketInput = "";
+    state.screen = "off-list-tickets";
+    render();
+    return;
+  }
   if (entry.kind === "count") {
     state.countInstead = entry.frontFull === true || entry.frontFull === false;
     loadPackFields();
@@ -2810,6 +2905,9 @@ function onClick(event) {
       break;
     case "save-new-item":
       saveNewProduct();
+      break;
+    case "save-off-list-tickets":
+      saveOffListTickets();
       break;
     case "kind-count":
       startCount();
@@ -3099,7 +3197,7 @@ function onKey(event) {
     return;
   }
   if (event.target.matches("input, textarea")) return;
-  if (state.screen !== "count" && state.screen !== "weight" && state.screen !== "new-tickets" && state.screen !== "per10" && state.screen !== "measure") return;
+  if (state.screen !== "count" && state.screen !== "weight" && state.screen !== "new-tickets" && state.screen !== "off-list-tickets" && state.screen !== "per10" && state.screen !== "measure") return;
   if (/^\d$/.test(event.key) || event.key === "Backspace" || event.key === ".") {
     event.preventDefault();
     padPress(event.key === "Backspace" ? "del" : event.key);

@@ -474,6 +474,116 @@ describe("sheet writes", { concurrency: false }, () => {
     await whenSheetIdle();
     assert.equal(calls.length, 1);
     assert.equal(getCounts()[0].sheetSync, "error");
+    assert.match(getCounts()[0].sheetError, /not on WPR - Oct 2026/);
+  });
+
+  test("a barcode name missing from the loaded month tab is flagged off the list", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items: [{ name: "Dum Dum Pops", tickets: 20 }],
+          barcodes: [{ code: "111111111111", WPR: "DC Comics Inflatable 18in Knobby Balls (4 pack)", CPR: "" }],
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    assert.equal(catalogInfo("WPR").tab, "WPR - Dec 2026");
+    const found = lookupBarcode("111111111111", "WPR");
+    assert.equal(found.item.name, "DC Comics Inflatable 18in Knobby Balls (4 pack)");
+    assert.equal(found.item.offList, true);
+    assert.equal(found.item.tickets, null);
+  });
+
+  test("an off-list barcode uses Guru tickets from the barcodes sheet when present", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items: [{ name: "Dum Dum Pops", tickets: 20 }],
+          barcodes: [{
+            code: "111111111111",
+            WPR: "DC Comics Inflatable 18in Knobby Balls (4 pack)",
+            CPR: "",
+            WPRTickets: 150,
+            CPRTickets: null,
+          }],
+        };
+      }
+      return { ok: true, scriptVersion: 7 };
+    });
+    await refreshStore("WPR");
+    const found = lookupBarcode("111111111111", "WPR");
+    assert.equal(found.item.offList, true);
+    assert.equal(found.item.tickets, 150);
+  });
+
+  test("saving a count for a missing item remembers it on the loaded month list", async () => {
+    const calls = [];
+    setSheetClient(async (payload) => {
+      calls.push(payload);
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          scriptVersion: 7,
+          items: [{ name: "Dum Dum Pops", tickets: 20 }],
+          barcodes: [],
+        };
+      }
+      if (payload.action === "applyCount") {
+        return { ok: true, added: true, tickets: 80, updates: { L: 3 }, skipped: [], scriptVersion: 7 };
+      }
+      return { ok: true, scriptVersion: 7 };
+    });
+    await refreshStore("WPR");
+    saveCount({
+      store: "WPR",
+      section: "Break Room",
+      item: "Mystery Vinyl Ball",
+      tickets: 80,
+      kind: "count",
+      count: 3,
+      loose: 3,
+    });
+    await whenSheetIdle();
+    assert.equal(calls.some((call) => call.action === "applyCount" && call.item === "Mystery Vinyl Ball"), true);
+    assert.equal(getItems("WPR").some((item) => item.name === "Mystery Vinyl Ball"), true);
+    assert.equal(getCounts()[0].sheetSync, "saved");
+  });
+
+  test("an older script adds the missing item before the count", async () => {
+    const calls = [];
+    setSheetClient(async (payload) => {
+      calls.push(payload);
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          scriptVersion: 6,
+          items: [{ name: "Dum Dum Pops", tickets: 20 }],
+          barcodes: [],
+        };
+      }
+      return { ok: true, scriptVersion: 6 };
+    });
+    await refreshStore("WPR");
+    saveCount({
+      store: "WPR",
+      section: "Break Room",
+      item: "Mystery Vinyl Ball",
+      tickets: 80,
+      kind: "count",
+      count: 3,
+      loose: 3,
+    });
+    await whenSheetIdle();
+    const actions = calls.filter((call) => call.action === "addItem" || call.action === "applyCount").map((call) => call.action);
+    assert.deepEqual(actions, ["addItem", "applyCount"]);
+    assert.equal(calls.find((call) => call.action === "addItem").ticketValue, 80);
   });
 
   test("a new product and its barcode are sent, and the barcode keeps its leading zeros", async () => {
@@ -658,7 +768,10 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
-    assert.match(src, /var SCRIPT_VERSION = 6/);
+    assert.match(src, /var SCRIPT_VERSION = 7/);
+    assert.match(src, /function ensureMonthItem_/);
+    assert.match(src, /WPR Guru Tickets|WPRTickets/);
+    assert.match(src, /ensureMonthItem_\(sheet, store, body\)/);
     assert.match(src, /locations: readLocations_\(sheet\)/);
     assert.match(src, /counts: readItemCounts_\(sheet, row\)/);
     assert.match(src, /front: counts.front/);

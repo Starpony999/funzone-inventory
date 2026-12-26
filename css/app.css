@@ -119,7 +119,8 @@ button:disabled { cursor: not-allowed; }
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
-.note.testing {
+.note.testing,
+.note.fail {
   background: var(--raised);
   color: var(--danger);
   border: 1px solid rgba(204, 32, 47, 0.35);
@@ -856,6 +857,14 @@ button.group-add {
   font-size: 32px;
   margin: 0 auto;
 }
+.check.bad {
+  background: #fde8ea;
+  color: var(--danger);
+}
+.check.wait {
+  background: var(--accent-subtle);
+  color: var(--primary);
+}
 .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .actions .btn.primary { flex: 2 1 200px; width: auto; }
 .actions .btn.quiet { flex: 1 1 100px; min-height: 64px; }
@@ -1066,7 +1075,7 @@ button.group-add {
     border-radius: 999px;
     margin-bottom: 16px;
   }
-  .note.testing, .note.sample { display: block; border-radius: 18px; }
+  .note.testing, .note.fail, .note.sample { display: block; border-radius: 18px; }
   .scan-home {
     display: grid;
     grid-template-columns: auto minmax(180px, 1fr) auto;

@@ -172,7 +172,10 @@ try {
   await page.type("#typed", "075656049338");
   await click(page, '[data-action="lookup"]');
   await see(page, "Oh So Jelle Pets");
-  await see(page, "isn't on the Sept 2026 list");
+  await see(page, "isn't on this month's list yet");
+  await see(page, "Saving this count will add it to that tab");
+  await see(page, "How are you counting it?");
+  assert.equal((await text(page)).includes("Sept 2026"), false);
   await shot(page, "09-off-list");
 
   await click(page, '[data-action="back"]');
@@ -902,6 +905,117 @@ try {
   await see(deskOther, "Samurai Sword");
   assert.equal(await deskOther.$eval('[data-action="add-other"][data-name="Samurai Sword"] .ticket-num', (el) => el.textContent.trim()), "WPR");
   await deskOther.screenshot({ path: `${outDir}/37-other-store-desktop.png` });
+
+  const sheetContext = await browser.createBrowserContext();
+  const sheetPage = await sheetContext.newPage();
+  sheetPage.on("pageerror", (err) => errors.push("sheet: " + String(err)));
+  await sheetPage.evaluateOnNewDocument(() => {
+    try {
+      localStorage.setItem("fz-sheet-connection", JSON.stringify({
+        url: "https://sheets.example/exec",
+        pin: "1234",
+      }));
+    } catch {
+      // about:blank has no storage. The real page still gets the override.
+    }
+    const items = [
+      { name: "Dum Dum Pops", tickets: 20, perOz: 4.76, fullBin: 500 },
+      { name: "18in Inflatable Geometric Animal Vinyl Ball", tickets: 150 },
+    ];
+    const barcodes = [
+      { code: "111111111111", WPR: "DC Comics Inflatable 18in Knobby Balls (4 pack)", CPR: "", WPRTickets: 150 },
+      { code: "222222222222", WPR: "Mystery Vinyl Ball", CPR: "", WPRTickets: null },
+      { code: "041116023459", WPR: "Dum Dum Pops", CPR: "Dum Dum Pops", WPRTickets: 20 },
+    ];
+    window.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const reply = (data) => Promise.resolve({
+        text: async () => JSON.stringify({ scriptVersion: 7, ...data }),
+      });
+      if (body.action === "ping") return reply({ ok: true, message: "Connected." });
+      if (body.action === "getCatalog") {
+        return reply({
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items,
+          barcodes,
+          binItems: [],
+          packSizes: [],
+          locations: [],
+        });
+      }
+      if (body.action === "applyCount") {
+        if (body.item === "Dum Dum Pops") {
+          return reply({
+            ok: false,
+            error: "not-on-sheet",
+            message: "Dum Dum Pops is not on WPR - Dec 2026.",
+          });
+        }
+        if (!items.some((item) => item.name === body.item)) {
+          items.push({ name: body.item, tickets: body.tickets == null ? 150 : body.tickets });
+        }
+        return reply({ ok: true, added: true, tickets: body.tickets, updates: { L: body.delta && body.delta.pieces }, skipped: [] });
+      }
+      if (body.action === "addItem") {
+        if (!items.some((item) => item.name === body.name)) {
+          items.push({ name: body.name, tickets: body.ticketValue });
+        }
+        return reply({ ok: true, mode: "appended", tab: "WPR - Dec 2026" });
+      }
+      if (body.action === "saveBarcode") {
+        const row = barcodes.find((item) => item.code === String(body.code || "").replace(/[\s-]/g, ""));
+        if (row) row[body.store] = body.name;
+        else barcodes.push({ code: body.code, WPR: body.store === "WPR" ? body.name : "", CPR: body.store === "CPR" ? body.name : "" });
+        return reply({ ok: true, mode: "updated" });
+      }
+      return reply({ ok: true });
+    };
+  });
+  await sheetPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await sheetPage.goto(base, { waitUntil: "networkidle0" });
+  await click(sheetPage, '[data-action="store"][data-store="WPR"]');
+  await see(sheetPage, "Where are you counting?");
+  await click(sheetPage, '[data-action="section"][data-section="Break Room"]');
+  await see(sheetPage, "Connected to WPR - Dec 2026");
+  await sheetPage.type("#typed", "111111111111");
+  await click(sheetPage, '[data-action="lookup"]');
+  await see(sheetPage, "DC Comics Inflatable 18in Knobby Balls (4 pack)");
+  await see(sheetPage, "isn't on WPR - Dec 2026 yet");
+  await see(sheetPage, "Saving this count will add it to that tab");
+  await see(sheetPage, "150 tickets");
+  await see(sheetPage, "How are you counting it?");
+  assert.equal((await text(sheetPage)).includes("Sept 2026"), false);
+  await sheetPage.screenshot({ path: `${outDir}/38-off-list-dec.png`, fullPage: true });
+  await click(sheetPage, '[data-action="kind-count"]');
+  await pad(sheetPage, ["4"]);
+  await click(sheetPage, '[data-action="save-count"]');
+  await see(sheetPage, "Saved");
+  await see(sheetPage, "Saved to the sheet.");
+  await click(sheetPage, '[data-action="scan-next"]');
+
+  await sheetPage.type("#typed", "222222222222");
+  await click(sheetPage, '[data-action="lookup"]');
+  await see(sheetPage, "Mystery Vinyl Ball");
+  await see(sheetPage, "isn't on WPR - Dec 2026 yet");
+  await see(sheetPage, "How are you counting it?");
+  await click(sheetPage, '[data-action="kind-count"]');
+  await pad(sheetPage, ["3"]);
+  await click(sheetPage, '[data-action="save-count"]');
+  await see(sheetPage, "Saved to the sheet.");
+  await click(sheetPage, '[data-action="scan-next"]');
+
+  await sheetPage.type("#typed", "041116023459");
+  await click(sheetPage, '[data-action="lookup"]');
+  await see(sheetPage, "Dum Dum Pops");
+  await click(sheetPage, '[data-action="kind-count"]');
+  await pad(sheetPage, ["2"]);
+  await click(sheetPage, '[data-action="save-count"]');
+  await see(sheetPage, "Not saved to the sheet");
+  await see(sheetPage, "This count was not saved to the sheet");
+  await see(sheetPage, "Dum Dum Pops is not on WPR - Dec 2026");
+  assert.equal((await text(sheetPage)).includes("Saved to the sheet."), false);
+  await sheetPage.screenshot({ path: `${outDir}/39-not-saved.png`, fullPage: true });
 
   assert.deepEqual(errors, []);
   console.log("browser flow ok");

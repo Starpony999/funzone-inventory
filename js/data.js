@@ -49,7 +49,8 @@ export const SECTIONS = ["Front", "Back", "Break Room"];
 
 // The phone expects at least this Apps Script. Version 6 returns each item's
 // current Front, Back, Break Room, and Total counts from the month tab.
-export const EXPECTED_SCRIPT_VERSION = 6;
+// Version 7 adds a missing item to the current month tab when a count is saved.
+export const EXPECTED_SCRIPT_VERSION = 7;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -724,7 +725,52 @@ function markEntry(entryId, sync, extra) {
   writeJSON(KEYS.session, session);
 }
 
+function scriptCanAutoAdd() {
+  const version = getSheetStatus().scriptVersion;
+  return version != null && version >= 7;
+}
+
+function rememberCountedItem(store, name, tickets, barcode) {
+  const trimmed = String(name || "").trim();
+  if (!trimmed || (store !== "WPR" && store !== "CPR")) return;
+  const catalog = readCatalog();
+  const block = catalog[store];
+  if (!block || !Array.isArray(block.items)) return;
+  const existing = block.items.find((item) => String(item.name || "").trim().toLowerCase() === trimmed.toLowerCase());
+  if (existing) {
+    if (existing.tickets == null && tickets != null) existing.tickets = tickets;
+    writeCatalog();
+    return;
+  }
+  block.items.push({
+    name: trimmed,
+    tickets: tickets == null ? null : tickets,
+    fullBin: null,
+    perOz: null,
+    barcode: barcode || null,
+  });
+  writeCatalog();
+}
+
+function ensureSheetItem(store, name, tickets, barcode) {
+  if (!sheetEnabled() || getTesting().skipItems) return;
+  const trimmed = String(name || "").trim();
+  if (!trimmed) return;
+  if (catalogItem(store, trimmed)) return;
+  rememberCountedItem(store, trimmed, tickets, barcode);
+  if (scriptCanAutoAdd()) return;
+  const ticketValue = wholeTickets(tickets);
+  if (ticketValue == null) return;
+  enqueue({
+    action: "addItem",
+    store,
+    name: trimmed,
+    ticketValue,
+  });
+}
+
 function applyCountResult(job, result) {
+  rememberCountedItem(job.store, job.item, result && result.tickets, job.code);
   const item = catalogItem(job.store, job.item);
   if (!item) return;
   const payload = result || {};
@@ -1352,10 +1398,38 @@ export function describeEntry(e) {
   return "Bin: " + parts.join(" + ") + (e.fullBin ? " (est.)" : " (no full-bin count yet)");
 }
 
-function resolveName(items, name, code) {
+function wholeTickets(value) {
+  if (value == null || value === "") return null;
+  const n = typeof value === "number" ? value : Number(String(value).replace(/,/g, "").trim());
+  if (!Number.isSafeInteger(n) || n < 0) return null;
+  return n;
+}
+
+function guruTicketsFor(store, code, name) {
+  const rows = cachedBarcodeRows() || [];
+  const wantedCode = code ? normalizeCode(code) : "";
+  const wantedName = String(name || "").trim().toLowerCase();
+  let byName = null;
+  for (const row of rows) {
+    const tickets = wholeTickets(store === "CPR" ? row.CPRTickets : row.WPRTickets);
+    if (wantedCode && normalizeCode(row.code) === wantedCode) return tickets;
+    const rowName = String(row[store] || "").trim().toLowerCase();
+    if (byName == null && wantedName && rowName === wantedName) byName = tickets;
+  }
+  return byName;
+}
+
+function resolveName(items, name, code, store) {
   const found = items.find((i) => i.name === name);
   if (found) return { ...found };
-  return { name, tickets: null, fullBin: null, perOz: null, barcode: code || null, offList: true };
+  return {
+    name,
+    tickets: guruTicketsFor(store, code, name),
+    fullBin: null,
+    perOz: null,
+    barcode: code || null,
+    offList: true,
+  };
 }
 
 export function getItems(store) {
@@ -1605,7 +1679,7 @@ export function searchCatalog(store, query) {
   }
   for (const entry of grouped.values()) {
     if (known.has(entry.name.toLowerCase())) continue;
-    consider(resolveName(items, entry.name, entry.codes[0]), entry.codes);
+    consider(resolveName(items, entry.name, entry.codes[0], store), entry.codes);
   }
   hits.sort((a, b) => searchRank(a.name, q) - searchRank(b.name, q) || a.name.localeCompare(b.name));
   return hits.slice(0, 8);
@@ -1769,7 +1843,7 @@ export function lookupBarcode(code, store, format) {
   const items = storeItems(store);
   const learned = readLearned()[store + ":" + normalized];
   if (learned && learned.pending && learned.name) {
-    result.item = resolveName(items, learned.name, learned.code || raw);
+    result.item = resolveName(items, learned.name, learned.code || raw, store);
     result.source = "learned";
     return result;
   }
@@ -1779,7 +1853,7 @@ export function lookupBarcode(code, store, format) {
   if (real) {
     const name = String(real[store] || "").trim();
     if (!name) return result;
-    result.item = resolveName(items, name, String(real.code));
+    result.item = resolveName(items, name, String(real.code), store);
     result.source = "barcode";
     return result;
   }
@@ -1885,12 +1959,15 @@ export function savePiecesPer10(store, itemName, piecesPer10, ounces = 10) {
   }
   writeJSON(KEYS.added, added);
   if (sheetEnabled() && !getTesting().skipItems) {
+    const tickets = guruTicketsFor(store, null, name);
+    ensureSheetItem(store, name, tickets, null);
     enqueue({
       action: "savePerOz",
       store,
       item: name,
       piecesPer10: pieces,
       ounces: oz,
+      tickets,
     });
   }
   return perOz;
@@ -1923,11 +2000,14 @@ export function saveMeasure(store, itemName, field, pieces) {
   }
   writeJSON(KEYS.added, added);
   if (sheetEnabled() && !getTesting().skipItems) {
+    const tickets = guruTicketsFor(store, null, name);
+    ensureSheetItem(store, name, tickets, null);
     enqueue({
       action: field === "fullBin" ? "saveFullBin" : "saveFrontCount",
       store,
       item: name,
       pieces: count,
+      tickets,
     });
   }
   return count;
@@ -2013,6 +2093,7 @@ function queueCount(stored, delta) {
     section: stored.section,
     kind: stored.kind,
     entryId: stored.id,
+    tickets: stored.tickets,
     delta,
   });
 }
@@ -2065,6 +2146,7 @@ export function saveCount(entry, replaceIds = []) {
     stored.sheetSync = sheetEnabled() ? "skipped" : "local";
   } else {
     stored.sheetApplied = entryAmount(stored);
+    ensureSheetItem(stored.store, stored.item, stored.tickets, null);
     queueCount(stored, delta);
     nudgeCatalogCounts(stored.store, stored.item, stored.section, delta);
   }

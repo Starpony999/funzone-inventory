@@ -31,6 +31,9 @@ import {
   itemMatchesQuery,
   lookupBarcode,
   searchCatalog,
+  searchOtherStore,
+  otherStoreItem,
+  copyOtherStoreDetails,
   normalizeCode,
   parsePack,
   pieces,
@@ -136,6 +139,12 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     assert.equal(itemMatchesQuery("Smarties XTreme Sour", [], "xtreme sour"), true);
     assert.equal(searchCatalog("CPR", "army men 2in").some((item) => /soldier/i.test(item.name)), false);
     assert.equal(searchCatalog("WPR", "").length, 0);
+    assert.equal(searchOtherStore("WPR", "flarp").some((item) => item.name === "flarp Noise Putty"), true);
+    assert.equal(searchOtherStore("CPR", "flarp").length, 0);
+    assert.equal(searchOtherStore("WPR", "dum dum").some((item) => item.name === "Dum Dum Pops"), false);
+    const copied = otherStoreItem("CPR", "flarp Noise Putty");
+    assert.equal(copied.tickets, 400);
+    assert.equal(copied.name, "flarp Noise Putty");
   });
 
   test("bin items match the store name, and a second bin is Cottleville only", () => {
@@ -615,6 +624,20 @@ describe("local session", { concurrency: false }, () => {
     assert.deepEqual(saveItemPacks("CPR", "Only Bags", 15, null), { bag: 15, box: null });
     assert.equal(getPackSize("CPR", "Only Bags"), 15);
     assert.deepEqual(getPack("CPR", "Only Bags"), { size: 15, unit: "bag" });
+  });
+
+  test("adding from the other store links the barcode and keeps the other store name", () => {
+    resetLocalData();
+    saveBarcode("55555550", "CPR", "flarp Noise Putty");
+    saveItemPacks("CPR", "flarp Noise Putty", 12, 48);
+    const details = otherStoreItem("CPR", "flarp Noise Putty");
+    assert.equal(details.inner, 12);
+    assert.equal(details.caseSize, 48);
+    assert.equal(details.barcodes.includes("55555550"), true);
+    copyOtherStoreDetails("WPR", "flarp Noise Putty", details);
+    assert.equal(lookupBarcode("55555550", "WPR").item.name, "flarp Noise Putty");
+    assert.equal(lookupBarcode("55555550", "CPR").item.name, "flarp Noise Putty");
+    assert.deepEqual(getItemPacks("WPR", "flarp Noise Putty"), { bag: 12, box: 48, explicit: true });
   });
 });
 

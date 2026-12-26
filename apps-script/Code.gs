@@ -66,7 +66,7 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 
 // Bump this when the app needs a new paste-and-deploy. The phone compares it
 // with EXPECTED_SCRIPT_VERSION in js/data.js.
-var SCRIPT_VERSION = 4;
+var SCRIPT_VERSION = 5;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -126,6 +126,7 @@ function dispatch_(body) {
     if (action === "saveBackFull") return withLock_(function () { return saveBackFull_(body); });
     if (action === "undoBarcode") return withLock_(function () { return undoBarcode_(body); });
     if (action === "saveQuickGroup") return withLock_(function () { return saveQuickGroup_(body); });
+    if (action === "copyStoreName") return withLock_(function () { return copyStoreName_(body); });
   } catch (err) {
     return { ok: false, error: err.code || "script-error", message: err.message || String(err) };
   }
@@ -748,6 +749,38 @@ function savePackSize_(body) {
   return { ok: true, row: dest, tab: "Pack Sizes", bag: bagN, box: boxN, inner: bagN, case: boxN };
 }
 
+// Fill this store's blank name on a Bin Items or Back Containers row.
+// The other store's name is left as it is. A different name already in this
+// store's column is left as it is.
+function copyStoreName_(body) {
+  var store = body.store === "CPR" ? "CPR" : body.store === "WPR" ? "WPR" : "";
+  var fromStore = body.fromStore === "CPR" ? "CPR" : body.fromStore === "WPR" ? "WPR" : "";
+  var fromName = String(body.fromName || "").replace(/^\s+|\s+$/g, "");
+  var name = String(body.name || "").replace(/^\s+|\s+$/g, "");
+  var kind = body.kind === "back" ? "back" : body.kind === "bin" ? "bin" : "";
+  if (!store || !fromStore || store === fromStore || !fromName || !name || !kind) {
+    return { ok: false, error: "bad-copy", message: "Missing the store or the item name." };
+  }
+  var ss = SpreadsheetApp.openById(BARCODES_ID);
+  var sheet = ss.getSheetByName(kind === "back" ? "Back Containers" : "Bin Items");
+  if (!sheet || sheet.getLastRow() < 2) return { ok: true, updated: 0 };
+  var nameCol = store === "CPR" ? 3 : 2;
+  var fromCol = fromStore === "CPR" ? 3 : 2;
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getDisplayValues();
+  var wanted = collapsedName_(fromName);
+  var updated = 0;
+  for (var i = 0; i < values.length; i++) {
+    var source = String(values[i][fromCol - 1] || "").replace(/^\s+|\s+$/g, "");
+    if (!source || collapsedName_(source) !== wanted) continue;
+    var current = String(values[i][nameCol - 1] || "").replace(/^\s+|\s+$/g, "");
+    if (current && collapsedName_(current) !== collapsedName_(name)) continue;
+    if (current === name) continue;
+    sheet.getRange(i + 2, nameCol).setValue(name);
+    updated++;
+  }
+  return { ok: true, updated: updated };
+}
+
 function barcodesBook_() {
   return SpreadsheetApp.openById(BARCODES_ID);
 }
@@ -1125,10 +1158,12 @@ function savePerOz_(body) {
   var store = body.store === "CPR" ? "CPR" : "WPR";
   var pieces = Number(body.piecesPer10);
   var ounces = body.ounces == null || body.ounces === "" ? 10 : Number(body.ounces);
-  if (!isFinite(pieces) || pieces <= 0 || Math.round(pieces) !== pieces) {
+  var copiedRate = Number(body.perOz);
+  var copyRate = body.perOz != null && body.perOz !== "" && isFinite(copiedRate) && copiedRate > 0;
+  if (!copyRate && (!isFinite(pieces) || pieces <= 0 || Math.round(pieces) !== pieces)) {
     return { ok: false, error: "bad-per-oz", message: "Enter a whole number of pieces." };
   }
-  if (!isFinite(ounces) || ounces <= 0) {
+  if (!copyRate && (!isFinite(ounces) || ounces <= 0)) {
     return { ok: false, error: "bad-per-oz", message: "Enter how many ounces you weighed." };
   }
   var now = storeNow_();
@@ -1146,7 +1181,9 @@ function savePerOz_(body) {
   if (cell.getFormula()) {
     return { ok: true, skipped: "formula", perOz: numOrNull_(cell.getValue()), tab: sheet.getName() };
   }
-  var style = perOzWrite_(pieces, sampleColumnD_(sheet), ounces);
+  var style = copyRate
+    ? perOzWrite_(copiedRate, sampleColumnD_(sheet), 1)
+    : perOzWrite_(pieces, sampleColumnD_(sheet), ounces);
   var format = samplePerOzFormat_(sheet);
   if (format) cell.setNumberFormat(format);
   if (style.formula) cell.setFormula(style.formula);

@@ -645,6 +645,13 @@ button.group-add {
 }
 .engine { font-size: 13px; color: var(--muted); min-height: 1.2em; margin: 8px 0 0; }
 .suggest { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; max-height: 280px; overflow-y: auto; }
+.other-store-label {
+  margin: 6px 2px 0;
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.btn.other-store { border-style: dashed; }
 .suggest .btn { min-height: 56px; font-size: 16px; font-weight: 550; }
 .suggest .btn.primary { min-height: 56px; font-size: 17px; font-weight: 650; justify-content: center; }
 .block-warn {

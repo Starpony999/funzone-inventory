@@ -40,6 +40,10 @@ import {
   resolvePacks,
   describePackCount,
   searchCatalog,
+  searchOtherStore,
+  otherStoreId,
+  otherStoreItem,
+  copyOtherStoreDetails,
   pieces,
   plural,
   rememberContainer,
@@ -80,6 +84,8 @@ const state = {
   pendingCode: "",
   search: "",
   newName: "",
+  copyFrom: null,
+  otherCatalogLoading: "",
   nameError: "",
   ticketInput: "",
   per10: "",
@@ -305,7 +311,7 @@ function scriptUpdateHtml() {
   return `
     <div class="note script-update">
       <strong>Your sheet script needs an update.</strong>
-      Inner and case sizes stay on this phone until the script is the new one.
+      The newest saves, including an item copied from the other store, stay on this phone until the script is the new one.
       Open the Apps Script project, select everything in Code.gs, and paste in the new file.
       Then Deploy → Manage deployments → the pencil → Version: New version → Deploy.
       The link and PIN stay the same. Come back here and tap Reload from sheet.
@@ -956,10 +962,42 @@ function commitGroup(mode) {
   });
 }
 
+function otherStoreReady() {
+  const other = otherStoreId(state.store);
+  if (!other) return false;
+  if (!sheetEnabled()) return true;
+  return catalogInfo(other).source === "sheet";
+}
+
+function otherStoreMatches(query) {
+  if (!state.store || !String(query || "").trim() || !otherStoreReady()) return [];
+  return searchOtherStore(state.store, query);
+}
+
+function otherStoreSection(query) {
+  const other = otherStoreId(state.store);
+  if (!other || !String(query || "").trim()) return "";
+  if (!otherStoreReady()) {
+    return `<p class="other-store-label">Looking at ${esc(other)}…</p>`;
+  }
+  const items = otherStoreMatches(query);
+  if (!items.length) return "";
+  const rows = items.map((item) => `
+    <button type="button" class="btn other-store" data-action="add-other" data-name="${esc(item.name)}">
+      <span>${esc(item.name)}</span>
+      <span class="ticket-num">${esc(other)}</span>
+    </button>`).join("");
+  return `
+    <p class="other-store-label">At ${esc(other)} — tap to add to ${esc(state.store)}</p>
+    ${rows}`;
+}
+
 function pickEmpty(items) {
-  if (items.length > 0 || !state.search.trim()) return "";
+  const extra = otherStoreSection(state.search);
+  if (items.length > 0 || !state.search.trim()) return extra;
   return `
     <div class="muted" style="padding:8px 4px 4px">No match. Try fewer letters, or add it as a new product.</div>
+    ${extra}
     <button class="btn primary" data-action="add-new">Add as a new product</button>`;
 }
 
@@ -1006,6 +1044,7 @@ function newConfirmScreen() {
       <div class="item-name">${esc(state.newName.trim())}</div>
       ${state.pendingCode ? `<div class="muted" style="margin-top:8px">Barcode ${esc(state.pendingCode)}</div>` : ""}
       <div class="small" style="margin-top:6px">${esc(storeName(state.store))} · ${esc(state.store)}</div>
+      ${copiedDetailsHtml()}
     </div>
     <div class="stack">
       <button class="btn primary" data-action="new-confirm">Confirm</button>
@@ -1018,7 +1057,9 @@ function newTicketsScreen() {
   return `
     ${backButton("Back")}
     <h1>Ticket price</h1>
-    <p class="sub">How many tickets is ${esc(state.newName.trim())}? Enter a whole number.</p>
+    <p class="sub">${state.copyFrom && state.ticketInput !== ""
+      ? `How many tickets is ${esc(state.newName.trim())}? ${esc(state.copyFrom.store)} uses ${esc(state.ticketInput)}. Change it if ${esc(state.store)} is different.`
+      : `How many tickets is ${esc(state.newName.trim())}? Enter a whole number.`}</p>
     <div class="figure">${esc(state.ticketInput || "0")}</div>
     ${numPad(false)}
     <button class="btn primary save" data-action="save-new-item" ${ready ? "" : "disabled"}>Continue</button>`;
@@ -1707,11 +1748,59 @@ function paintSuggestions() {
       <span>${esc(item.name)}</span>
       <span class="ticket-num">${item.tickets == null ? "" : esc(formatNumber(item.tickets))}</span>
     </button>`).join("");
+  const other = otherStoreSection(query);
   const empty = suggestions.length || matched
-    ? ""
+    ? other
     : `<div class="muted" style="padding:8px 4px 4px">No match.</div>
+       ${other}
        <button type="button" class="btn primary" data-action="add-from-search">Add as a new product</button>`;
   box.innerHTML = groupButton + rows + empty;
+  if (query) loadOtherCatalog();
+}
+
+function loadOtherCatalog() {
+  const other = otherStoreId(state.store);
+  if (!other || !sheetEnabled() || catalogInfo(other).source === "sheet") return;
+  if (state.otherCatalogLoading === other) return;
+  state.otherCatalogLoading = other;
+  ensureStoreCatalog(other).then(() => {
+    state.otherCatalogLoading = "";
+    if (state.screen === "scan") paintSuggestions();
+    if (state.screen === "pick") {
+      const list = document.getElementById("pickList");
+      if (!list) return;
+      const items = filteredItems();
+      list.innerHTML = pickButtons(items) + pickEmpty(items);
+    }
+  });
+}
+
+function copiedDetailsHtml() {
+  const details = state.copyFrom;
+  if (!details) return "";
+  const bits = [];
+  if (details.tickets != null) bits.push(formatNumber(details.tickets) + " tickets");
+  if (details.inner) bits.push(formatNumber(details.inner) + " in an inner");
+  if (details.caseSize) bits.push(formatNumber(details.caseSize) + " in a case");
+  if (details.perOz) bits.push("pieces per ounce");
+  if (details.fullBin) bits.push("full bin " + formatNumber(details.fullBin));
+  if (details.bin) bits.push(details.doubleBin ? "bin, two bins" : "bin");
+  if (details.containers && details.containers.length) bits.push(details.containers.join(", "));
+  if (details.barcodes && details.barcodes.length) bits.push(details.barcodes.length === 1 ? "1 barcode" : details.barcodes.length + " barcodes");
+  if (!bits.length) return `<div class="small" style="margin-top:8px">Copied from ${esc(details.store)}. Check the name before it is saved.</div>`;
+  return `<div class="small" style="margin-top:8px">From ${esc(details.store)}: ${esc(bits.join(" · "))}. Change anything that is different here.</div>`;
+}
+
+function startAddFromOther(name) {
+  const other = otherStoreId(state.store);
+  const details = other ? otherStoreItem(other, name) : null;
+  if (!details) return;
+  state.copyFrom = details;
+  state.newName = details.name;
+  state.nameError = "";
+  state.ticketInput = details.tickets == null ? "" : String(details.tickets);
+  state.screen = "new-name";
+  render();
 }
 
 function selectKnownItem(item) {
@@ -1744,11 +1833,11 @@ function submitSearch() {
     return;
   }
   const matches = searchCatalog(state.store, typed);
-  if (matches.length === 1) {
+  if (matches.length === 1 && !otherStoreMatches(typed).length) {
     selectKnownItem(matches[0]);
     return;
   }
-  if (matches.length > 1) {
+  if (matches.length > 1 || otherStoreMatches(typed).length) {
     paintSuggestions();
     return;
   }
@@ -1763,6 +1852,7 @@ function startNewFromSearch() {
   }
   state.pendingCode = "";
   state.search = "";
+  state.copyFrom = null;
   state.newName = typed;
   state.nameError = "";
   state.ticketInput = "";
@@ -1805,6 +1895,7 @@ function chooseItem(name) {
 }
 
 function startNewProduct() {
+  state.copyFrom = null;
   state.newName = state.search.trim();
   state.nameError = "";
   state.ticketInput = "";
@@ -1837,6 +1928,8 @@ function saveNewProduct() {
     render();
     return;
   }
+  if (state.copyFrom) copyOtherStoreDetails(state.store, item.name, state.copyFrom);
+  state.copyFrom = null;
   showLinkToast(saveBarcode(state.pendingCode, state.store, item.name, { pending: true }));
   state.item = getItems(state.store).find((row) => row.name === item.name) || item;
   state.justMatched = true;
@@ -2497,6 +2590,9 @@ function onClick(event) {
     case "add-from-search":
       startNewFromSearch();
       break;
+    case "add-other":
+      startAddFromOther(button.dataset.name);
+      break;
     case "back":
       goBack();
       break;
@@ -2510,7 +2606,7 @@ function onClick(event) {
       continueNewName();
       break;
     case "new-confirm":
-      state.ticketInput = "";
+      if (!state.copyFrom) state.ticketInput = "";
       state.screen = "new-tickets";
       render();
       break;
@@ -2782,6 +2878,7 @@ function onInput(event) {
     if (!list) return;
     const items = filteredItems();
     list.innerHTML = pickButtons(items) + pickEmpty(items);
+    loadOtherCatalog();
   }
 }
 

@@ -28,10 +28,10 @@ export const STORES = [
 
 export const SECTIONS = ["Front", "Back", "Break Room"];
 
-// The phone expects at least this Apps Script. Older deployments still say
-// bag and box on Pack Sizes, so inner and case sizes stay on the phone
-// until Cassidy pastes Code.gs and deploys a new version.
-export const EXPECTED_SCRIPT_VERSION = 4;
+// The phone expects at least this Apps Script. Version 5 can copy a pieces-per-ounce
+// rate, a full-bin count, and a blank bin or back-container name when an item
+// is added from the other store.
+export const EXPECTED_SCRIPT_VERSION = 5;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -733,6 +733,10 @@ export async function ensureStoreCatalog(store) {
   if (catalogInflight.has(store)) return catalogInflight.get(store);
   const job = sheetRequest("getCatalog", { store }).then((data) => {
     applyCatalog(store, data);
+    if (Array.isArray(data.barcodes)) applyBarcodes(data.barcodes);
+    if (Array.isArray(data.binItems)) applyBinItems(data.binItems);
+    if (Array.isArray(data.packSizes)) applyPackSizes(data.packSizes);
+    if (Array.isArray(data.backContainers)) applyBackContainers(data.backContainers);
     return { ok: true };
   }).catch((err) => ({ ok: false, message: err?.message || "Couldn't load that store." }));
   catalogInflight.set(store, job);
@@ -1413,6 +1417,156 @@ export function searchCatalog(store, query) {
   }
   hits.sort((a, b) => searchRank(a.name, q) - searchRank(b.name, q) || a.name.localeCompare(b.name));
   return hits.slice(0, 8);
+}
+
+export function otherStoreId(store) {
+  if (store === "WPR") return "CPR";
+  if (store === "CPR") return "WPR";
+  return null;
+}
+
+function namesAtStore(store) {
+  const names = new Set(storeItems(store).map((item) => item.name.toLowerCase()));
+  for (const entry of codesByName(store).values()) names.add(entry.name.toLowerCase());
+  return names;
+}
+
+// Items the other store has that this store does not, using the same name search.
+export function searchOtherStore(store, query) {
+  const other = otherStoreId(store);
+  const q = String(query || "").trim();
+  if (!other || !q) return [];
+  const here = namesAtStore(store);
+  return searchCatalog(other, q).filter((item) => !here.has(item.name.toLowerCase())).slice(0, 8);
+}
+
+function barcodesForName(store, name) {
+  const wanted = String(name || "").trim().toLowerCase();
+  if (!wanted) return [];
+  const codes = [];
+  const seen = new Set();
+  const add = (code) => {
+    const raw = String(code || "").replace(/[\s-]/g, "");
+    if (!raw) return;
+    const key = normalizeCode(raw);
+    if (seen.has(key)) return;
+    seen.add(key);
+    codes.push(raw);
+  };
+  const grouped = codesByName(store).get(wanted);
+  if (grouped) grouped.codes.forEach(add);
+  const item = storeItems(store).find((row) => row.name.toLowerCase() === wanted);
+  if (item && item.barcode) add(item.barcode);
+  return codes;
+}
+
+function binRowFor(store, name) {
+  const wanted = looseName(name);
+  return readBinItems().find((row) => looseName(store === "CPR" ? row.CPR : row.WPR) === wanted) || null;
+}
+
+// Details to offer when this store is adding an item the other store already has.
+export function otherStoreItem(fromStore, name) {
+  const other = fromStore === "WPR" || fromStore === "CPR" ? fromStore : null;
+  const trimmed = String(name || "").trim();
+  if (!other || !trimmed) return null;
+  const item = getItems(other).find((row) => row.name.toLowerCase() === trimmed.toLowerCase())
+    || searchCatalog(other, trimmed).find((row) => row.name.toLowerCase() === trimmed.toLowerCase());
+  if (!item) return null;
+  const packs = resolvePacks(item.name, getItemPacks(other, item.name));
+  const bin = binRowFor(other, item.name);
+  return {
+    store: other,
+    name: item.name,
+    tickets: item.tickets == null ? null : Number(item.tickets),
+    perOz: item.perOz == null ? null : Number(item.perOz),
+    fullBin: item.fullBin == null ? null : Number(item.fullBin),
+    inner: packs.bag || null,
+    caseSize: packs.box || null,
+    barcodes: barcodesForName(other, item.name),
+    bin: !!bin,
+    doubleBin: !!(bin && bin.doubleBin),
+    containers: backOptions(other, item.name).map((row) => row.container),
+  };
+}
+
+function barcodeFreeForStore(code, store, name) {
+  const found = lookupBarcode(code, store, null);
+  if (!found.item) return true;
+  return found.item.name.toLowerCase() === String(name || "").trim().toLowerCase();
+}
+
+function fillLocalStoreName(rows, fromStore, fromName, store, name) {
+  const wanted = looseName(fromName);
+  let changed = false;
+  for (const row of rows) {
+    const source = looseName(fromStore === "CPR" ? row.CPR : row.WPR);
+    if (!source || source !== wanted) continue;
+    const current = String(store === "CPR" ? row.CPR : row.WPR || "").trim();
+    if (current && looseName(current) !== looseName(name)) continue;
+    if (store === "CPR") row.CPR = name;
+    else row.WPR = name;
+    changed = true;
+  }
+  return changed;
+}
+
+// Copy what the other store already knows onto the item just added here.
+// Barcodes fill this store's column only. The other store's name stays put.
+export function copyOtherStoreDetails(store, itemName, details) {
+  const name = String(itemName || "").trim();
+  if (!details || !name || (store !== "WPR" && store !== "CPR")) return null;
+  const fromStore = details.store;
+  if (fromStore !== "WPR" && fromStore !== "CPR") return null;
+  if (details.inner || details.caseSize) saveItemPacks(store, name, details.inner, details.caseSize);
+  if (details.perOz > 0) rememberPerOz(store, name, details.perOz);
+  if (details.fullBin > 0) saveMeasure(store, name, "fullBin", Math.round(details.fullBin));
+  const linked = [];
+  for (const code of details.barcodes || []) {
+    if (!barcodeFreeForStore(code, store, name)) continue;
+    const saved = saveBarcode(code, store, name, { pending: true, notes: "Added from " + fromStore });
+    if (saved) linked.push(saved.code);
+  }
+  if (details.bin) {
+    const rows = readBinItems();
+    if (fillLocalStoreName(rows, fromStore, details.name, store, name)) {
+      mem.binItems = rows;
+      writeJSON(KEYS.binItems, rows);
+    }
+  }
+  if ((details.containers || []).length) {
+    const rows = readBackContainers();
+    if (fillLocalStoreName(rows, fromStore, details.name, store, name)) {
+      mem.backContainers = rows;
+      writeJSON(KEYS.backContainers, rows);
+    }
+  }
+  if (sheetEnabled() && !getTesting().skipItems) {
+    if (details.bin) {
+      enqueue({ action: "copyStoreName", kind: "bin", store, fromStore, fromName: details.name, name });
+    }
+    if ((details.containers || []).length) {
+      enqueue({ action: "copyStoreName", kind: "back", store, fromStore, fromName: details.name, name });
+    }
+  }
+  return { linked };
+}
+
+function rememberPerOz(store, name, perOz) {
+  const rate = Number(perOz);
+  if (!(rate > 0)) return;
+  const saved = readPerOzMap();
+  saved[store + ":" + name] = rate;
+  mem.perOz = saved;
+  writeJSON(KEYS.perOz, saved);
+  const added = readAdded();
+  for (const item of added[store] || []) {
+    if (item.name.toLowerCase() === name.toLowerCase()) item.perOz = rate;
+  }
+  writeJSON(KEYS.added, added);
+  if (sheetEnabled() && !getTesting().skipItems) {
+    enqueue({ action: "savePerOz", store, item: name, perOz: rate });
+  }
 }
 
 export function lookupBarcode(code, store, format) {

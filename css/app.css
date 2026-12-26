@@ -715,15 +715,21 @@ button.group-add {
   flex: 1 1 120px;
   min-height: 84px;
   border-radius: 16px;
-  border: 1px solid var(--line-strong);
+  border: 2px solid var(--line-strong);
   background: var(--raised);
   color: var(--ink);
   padding: 8px 8px 10px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
-.field.on { border: 2px solid var(--focus); }
-.field .num { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.field.on { border-color: var(--focus); }
+.field .num {
+  font-size: 34px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+}
 .field .lbl { font-size: 14px; color: var(--muted); font-weight: 450; line-height: 1.25; }
 .math { font-size: 16px; text-align: center; margin-top: 12px; color: var(--muted); }
 .math strong { color: var(--ink); font-size: 20px; }
@@ -738,7 +744,13 @@ button.group-add {
   border-radius: 16px;
   background: var(--raised);
   font-variant-numeric: tabular-nums;
-  min-height: 60px;
+  min-height: 78px;
+  height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+  white-space: nowrap;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -751,16 +763,43 @@ button.group-add {
   -webkit-backdrop-filter: blur(12px);
 }
 .math:empty { display: none; }
+.math.pad-slot,
+.math.pad-slot:empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  height: 44px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#weightMath.pad-slot {
+  min-height: 52px;
+  height: 52px;
+  white-space: normal;
+  line-height: 1.25;
+}
+#countExpr {
+  margin-top: 12px;
+}
 
 .pad {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   margin-top: 14px;
+  touch-action: manipulation;
 }
-.pad button {
+.pad button,
+.pad .pad-gap {
+  height: 60px;
   min-height: 60px;
   border-radius: 16px;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pad button {
   border: 1px solid var(--line-strong);
   background: var(--raised);
   color: var(--primary);
@@ -769,7 +808,9 @@ button.group-add {
   -webkit-backdrop-filter: blur(12px);
 }
 .pad.ops { grid-template-columns: repeat(6, 1fr); }
-.pad.ops button { font-size: 22px; min-height: 52px; }
+.pad.ops button,
+.pad.ops .pad-gap { height: 52px; min-height: 52px; }
+.pad.ops button { font-size: 22px; }
 .toast {
   margin: 0 0 12px;
   padding: 12px 14px;
@@ -800,6 +841,7 @@ button.group-add {
   flex: none;
   width: 100%;
   min-height: 64px;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -807,22 +849,38 @@ button.group-add {
   text-align: left;
   padding: 10px 14px;
 }
-.field.pack-row .num { font-size: 32px; }
-.field.pack-row .lbl { font-size: 16px; }
+.field.pack-row .num {
+  font-size: 32px;
+  max-width: 48%;
+  text-align: right;
+}
+.field.pack-row .lbl { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .piece-total {
   margin-top: 12px;
   text-align: center;
   background: var(--elevated);
   border-radius: 16px;
   padding: 12px 14px;
+  min-height: 100px;
+  height: 100px;
+  overflow: hidden;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
-.piece-total .eq { color: var(--muted); font-size: 15px; line-height: 1.35; }
+.piece-total .eq {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.35;
+  min-height: 2.7em;
+  max-height: 2.7em;
+  overflow: hidden;
+}
 .piece-total strong {
   display: block;
   margin-top: 2px;
   font-size: 28px;
+  line-height: 1.15;
+  min-height: 32px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }

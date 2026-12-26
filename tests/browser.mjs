@@ -1048,6 +1048,106 @@ try {
   assert.equal((await text(sheetPage)).includes("Saved to the sheet."), false);
   await sheetPage.screenshot({ path: `${outDir}/39-not-saved.png`, fullPage: true });
 
+  const keypadContext = await browser.createBrowserContext();
+  const keypadPage = await keypadContext.newPage();
+  keypadPage.on("pageerror", (err) => errors.push("keypad: " + String(err)));
+
+  async function keypadBox(page) {
+    return page.evaluate(() => {
+      const pad = document.querySelector(".pad");
+      const rect = pad.getBoundingClientRect();
+      return {
+        top: rect.top,
+        height: rect.height,
+        scrollY: window.scrollY,
+      };
+    });
+  }
+
+  function assertKeypadStable(before, after, label) {
+    assert.equal(Math.round(after.top), Math.round(before.top), label + " keypad top moved");
+    assert.equal(Math.round(after.height), Math.round(before.height), label + " keypad height changed");
+    assert.equal(Math.round(after.scrollY), Math.round(before.scrollY), label + " scroll jumped");
+  }
+
+  async function tapPad(page, keys) {
+    for (const key of keys) {
+      await page.$eval(`[data-action="pad"][data-key="${key}"]`, (el) => el.click());
+    }
+  }
+
+  async function openCount(page, section, code) {
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await click(page, '[data-action="store"][data-store="WPR"]');
+    await click(page, `[data-action="section"][data-section="${section}"]`);
+    await page.type("#typed", code);
+    await click(page, '[data-action="lookup"]');
+  }
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
+    await keypadPage.setViewport({ ...viewport, isMobile: true, hasTouch: true });
+
+    await openCount(keypadPage, "Front", "011206003210");
+    await click(keypadPage, '[data-action="kind-count"]');
+    await keypadPage.waitForSelector(".pad");
+    await keypadPage.$eval('[data-action="save-count"]', (el) => el.scrollIntoView({ block: "end" }));
+    let before = await keypadBox(keypadPage);
+    await tapPad(keypadPage, ["7", "5"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} count digits`);
+    await tapPad(keypadPage, ["+", "2"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} count math`);
+    await tapPad(keypadPage, ["del", "del", "del", "del"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} count cleared`);
+    await keypadPage.screenshot({ path: `${outDir}/40-keypad-count-${viewport.width}.png` });
+
+    await openCount(keypadPage, "Back", "011206003210");
+    await click(keypadPage, '[data-action="kind-count"]');
+    await keypadPage.waitForSelector(".pad");
+    await click(keypadPage, '[data-action="edit-packs"]');
+    await keypadPage.$eval('[data-action="save-count"]', (el) => el.scrollIntoView({ block: "end" }));
+    before = await keypadBox(keypadPage);
+    await keypadPage.$eval('[data-action="field"][data-field="bagSize"]', (el) => el.click());
+    await tapPad(keypadPage, ["1", "0"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} inner size digits`);
+    await keypadPage.$eval('[data-action="edit-packs"]', (el) => el.click());
+    await keypadPage.waitForSelector('[data-action="field"][data-field="bags"]');
+    await keypadPage.$eval('[data-action="save-count"]', (el) => el.scrollIntoView({ block: "end" }));
+    before = await keypadBox(keypadPage);
+    await tapPad(keypadPage, ["2"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} inner digits`);
+    await keypadPage.$eval('[data-action="field"][data-field="boxes"]', (el) => el.click());
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} switch case`);
+    await tapPad(keypadPage, ["1"]);
+    await keypadPage.$eval('[data-action="field"][data-field="loose"]', (el) => el.click());
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} switch loose`);
+    await tapPad(keypadPage, ["4", "+", "1"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} loose math`);
+    await tapPad(keypadPage, ["del", "del", "del"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} loose cleared`);
+    await keypadPage.$eval('[data-action="field"][data-field="bags"]', (el) => el.click());
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} switch inner`);
+    await keypadPage.screenshot({ path: `${outDir}/41-keypad-packs-${viewport.width}.png` });
+
+    await openCount(keypadPage, "Back", "041116023459");
+    await click(keypadPage, '[data-action="kind-weight"]');
+    await keypadPage.waitForSelector(".pad");
+    await keypadPage.$eval('[data-action="save-weight"]', (el) => el.scrollIntoView({ block: "end" }));
+    before = await keypadBox(keypadPage);
+    await tapPad(keypadPage, ["1"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} weight lb`);
+    await keypadPage.$eval('[data-action="field"][data-field="oz"]', (el) => el.click());
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} switch oz`);
+    await tapPad(keypadPage, ["1", "2"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} weight oz`);
+    await tapPad(keypadPage, ["del", "del"]);
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} oz cleared`);
+    await keypadPage.$eval('[data-action="field"][data-field="lb"]', (el) => el.click());
+    assertKeypadStable(before, await keypadBox(keypadPage), `${viewport.width} switch lb`);
+    await keypadPage.screenshot({ path: `${outDir}/42-keypad-weight-${viewport.width}.png` });
+  }
+
   assert.deepEqual(errors, []);
   console.log("browser flow ok");
   console.log("screenshots", outDir);

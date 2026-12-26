@@ -294,11 +294,26 @@ function cameraNext() {
   return "stop";
 }
 
+function padScreen() {
+  return state.screen === "count"
+    || state.screen === "weight"
+    || state.screen === "new-tickets"
+    || state.screen === "off-list-tickets"
+    || state.screen === "per10"
+    || state.screen === "measure"
+    || state.screen === "back-full"
+    || state.screen === "new-container";
+}
+
+let paintedScreen = "";
+
 function render(keepScroll) {
   const live = document.getElementById("camWrap");
   const keep = !!(live && cameraIsOn());
   const next = cameraNext();
-  const y = keepScroll ? window.scrollY : 0;
+  const holdScroll = keepScroll || (paintedScreen === state.screen && padScreen());
+  const y = holdScroll ? window.scrollY : 0;
+  paintedScreen = state.screen;
   if (keep && next === "show") live.remove();
   else if (keep) stopCamera();
   app.innerHTML = shell();
@@ -1245,10 +1260,21 @@ function landOnItem() {
 
 function fieldButton(active, value, label, field) {
   return `
-    <button class="field ${active ? "on" : ""}" data-action="field" data-field="${field}">
+    <button type="button" class="field ${active ? "on" : ""}" data-action="field" data-field="${field}">
       <div class="num">${esc(value || "0")}</div>
       <div class="lbl">${esc(label)}</div>
     </button>`;
+}
+
+function padAllowsDot() {
+  return (state.screen === "weight" && state.weightField === "oz")
+    || (state.screen === "per10" && state.perOzField === "oz")
+    || (state.screen === "new-container" && state.weightField === "oz")
+    || state.screen === "count";
+}
+
+function padUsesMath() {
+  return state.screen === "count";
 }
 
 function numPad(allowDot, math) {
@@ -1256,10 +1282,10 @@ function numPad(allowDot, math) {
   const ops = math ? ["+", "-", "x", "/", "(", ")"] : [];
   const button = (key) => (
     key === ""
-      ? "<div></div>"
-      : `<button type="button" data-action="pad" data-key="${key === "del" ? "del" : esc(key)}">${key === "del" ? "⌫" : key === "x" ? "×" : esc(key)}</button>`
+      ? `<div class="pad-gap" aria-hidden="true"></div>`
+      : `<button type="button" tabindex="-1" data-action="pad" data-key="${key === "del" ? "del" : esc(key)}">${key === "del" ? "⌫" : key === "x" ? "×" : esc(key)}</button>`
   );
-  return `<div class="pad">${keys.map(button).join("")}</div>${ops.length ? `<div class="pad ops">${ops.map(button).join("")}</div>` : ""}`;
+  return `<div class="pad" data-allow-dot="${allowDot || math ? "1" : "0"}">${keys.map(button).join("")}</div>${ops.length ? `<div class="pad ops">${ops.map(button).join("")}</div>` : ""}`;
 }
 
 function exprLive(text) {
@@ -1318,22 +1344,57 @@ function packRow(active, value, label, hint, field) {
     </button>`;
 }
 
-function countScreen() {
-  const math = packMath();
-  const looseLive = exprLive(state.loose);
-  const activeText = {
+function countActiveText() {
+  return {
     bags: state.bags,
     boxes: state.boxes,
     loose: state.loose,
     bagSize: state.bagSize,
     boxSize: state.boxSize,
   }[state.countField] || "";
-  const activeLive = /[+\-x×/()]/.test(String(activeText)) ? exprLive(activeText) : "";
+}
+
+function countActiveLive() {
+  const activeText = countActiveText();
+  if (state.countField === "bagSize" || state.countField === "boxSize") return "";
+  return /[+\-x×/()]/.test(String(activeText)) ? exprLive(activeText) : "";
+}
+
+function countTotalHtml(math) {
+  if (math.total == null) return "Finish the math";
+  return `<strong>${esc(formatNumber(math.total))} pcs</strong>`;
+}
+
+function packTotalHtml(math, equation) {
+  const eq = math.total == null ? "Finish the math" : (equation || "\u00a0");
+  const amount = math.total == null ? "\u00a0" : `${esc(formatNumber(math.total))} pcs`;
+  return `<div class="eq" id="packEq">${esc(eq)}</div><strong>${amount}</strong>`;
+}
+
+function weightMathHtml() {
+  const ounces = totalOz(state.lb || 0, state.oz || 0);
+  const perOz = state.item ? state.item.perOz : null;
+  const count = pieces({ kind: "weight", lb: Number(state.lb || 0), oz: Number(state.oz || 0), perOz });
+  const rate = perOz ? " × " + (Math.round(perOz * 100) / 100) + " per oz = " : "";
+  const result = perOz
+    ? `<strong>${esc(formatNumber(count))} pcs</strong>`
+    : `<span> · no per-oz value for this item yet</span>`;
+  return `${esc(formatNumber(ounces))} oz${esc(rate)}${result}`;
+}
+
+function countScreen() {
+  const math = packMath();
+  const looseLive = exprLive(state.loose);
+  const activeLive = countActiveLive();
   const word = boxWord();
   const rows = [];
-  if (math.perBag) rows.push(packRow(state.countField === "bags", state.bags, "Inners", " · " + formatNumber(math.perBag) + " each", "bags"));
-  if (math.perBox) rows.push(packRow(state.countField === "boxes", state.boxes, capWord(word, 2), " · " + formatNumber(math.perBox) + " each", "boxes"));
-  if (math.using && (math.perBag || math.perBox)) {
+  if (math.perBag || state.editPacks) {
+    rows.push(packRow(state.countField === "bags", state.bags, "Inners", math.perBag ? " · " + formatNumber(math.perBag) + " each" : "", "bags"));
+  }
+  if (math.perBox || state.editPacks) {
+    rows.push(packRow(state.countField === "boxes", state.boxes, capWord(word, 2), math.perBox ? " · " + formatNumber(math.perBox) + " each" : "", "boxes"));
+  }
+  if (state.editPacks || (math.using && (math.perBag || math.perBox))) {
     rows.push(packRow(state.countField === "loose", state.loose, "Loose pieces", "", "loose"));
   }
   const equation = describePackCount({
@@ -1344,9 +1405,7 @@ function countScreen() {
     loose: math.nLoose,
     packWord: word,
   });
-  const totalLine = math.total == null
-    ? `<div class="piece-total"><div class="eq">Finish the math</div></div>`
-    : `<div class="piece-total" id="exprTotal">${equation ? `<div class="eq">${esc(equation)}</div>` : ""}<strong>${esc(formatNumber(math.total))} pcs</strong></div>`;
+  const totalLine = `<div class="piece-total pad-slot" id="exprTotal">${packTotalHtml(math, equation)}</div>`;
   const editor = math.using
     ? `
       ${state.editPacks ? `
@@ -1356,15 +1415,15 @@ function countScreen() {
           ${fieldButton(state.countField === "boxSize", state.boxSize, "In a " + word, "boxSize")}
         </div>` : ""}
       ${rows.length ? `<div class="pack-rows">${rows.join("")}</div>` : ""}
-      ${activeLive && state.countField !== "bagSize" && state.countField !== "boxSize" ? `<p class="math">${esc(activeLive)}</p>` : ""}
+      ${rows.length ? `<p class="math pad-slot" id="exprLive">${activeLive ? esc(activeLive) : ""}</p>` : ""}
       ${rows.length ? totalLine : ""}
       <div class="center"><button class="btn link" data-action="edit-packs">${state.editPacks ? "Done" : "Edit inner and case sizes"}</button></div>`
     : `
       <div class="muted">How many pieces?</div>
       <div class="figure" id="exprFigure">${esc(state.loose || "0")}</div>
-      <p class="math" id="exprLive">${looseLive ? esc(looseLive) : ""}</p>
-      <input id="countExpr" class="expr" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Or type 3 x 6" value="${esc(state.loose)}">
-      ${math.total == null ? "" : `<div class="math" id="exprTotal"><strong>${esc(formatNumber(math.total))} pcs</strong></div>`}
+      <p class="math pad-slot" id="exprLive">${looseLive ? esc(looseLive) : ""}</p>
+      <input id="countExpr" class="expr" type="text" inputmode="none" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Or type 3 x 6" value="${esc(state.loose)}">
+      <div class="math pad-slot" id="exprTotal">${countTotalHtml(math)}</div>
       ${packsAllowed() ? `<div class="center"><button class="btn link" data-action="edit-packs">Inners or cases?</button></div>` : ""}`;
   return `
     ${backButton("Back")}
@@ -1375,13 +1434,6 @@ function countScreen() {
 }
 
 function weightScreen() {
-  const ounces = totalOz(state.lb || 0, state.oz || 0);
-  const perOz = state.item ? state.item.perOz : null;
-  const count = pieces({ kind: "weight", lb: Number(state.lb || 0), oz: Number(state.oz || 0), perOz });
-  const rate = perOz ? " × " + (Math.round(perOz * 100) / 100) + " per oz = " : "";
-  const result = perOz
-    ? `<strong>${esc(formatNumber(count))} pcs</strong>`
-    : `<span> · no per-oz value for this item yet</span>`;
   const canSave = !!(state.lb || state.oz);
   return `
     ${backButton("Back")}
@@ -1391,7 +1443,7 @@ function weightScreen() {
       ${fieldButton(state.weightField === "lb", state.lb, "lb", "lb")}
       ${fieldButton(state.weightField === "oz", state.oz, "oz", "oz")}
     </div>
-    <div class="math">${esc(formatNumber(ounces))} oz${esc(rate)}${result}</div>
+    <div class="math pad-slot" id="weightMath">${weightMathHtml()}</div>
     ${numPad(state.weightField === "oz")}
     <button class="btn primary save" data-action="save-weight" ${canSave ? "" : "disabled"}>Continue</button>`;
 }
@@ -2537,6 +2589,147 @@ function saveFrontAdjusted(net, frontCount) {
   }));
 }
 
+function setPadText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function setPadHtml(id, html) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = html;
+}
+
+function paintFieldValues() {
+  document.querySelectorAll("[data-action='field']").forEach((button) => {
+    const field = button.dataset.field;
+    let active = false;
+    let value = "";
+    if (field === "lb" || field === "clb") {
+      active = state.weightField === "lb";
+      value = field === "clb" ? state.newContainerLb : state.lb;
+    } else if (field === "oz" || field === "coz") {
+      active = state.weightField === "oz";
+      value = field === "coz" ? state.newContainerOz : state.oz;
+    } else if (field === "peroz") {
+      active = state.perOzField === "oz";
+      value = state.perOzOz;
+    } else if (field === "per10") {
+      active = state.perOzField === "pieces";
+      value = state.per10;
+    } else {
+      active = state.countField === field;
+      value = {
+        bags: state.bags,
+        boxes: state.boxes,
+        loose: state.loose,
+        bagSize: state.bagSize,
+        boxSize: state.boxSize,
+      }[field] || "";
+    }
+    button.classList.toggle("on", active);
+    const num = button.querySelector(".num");
+    if (num) num.textContent = value || "0";
+  });
+}
+
+function paintPadKeys() {
+  const pad = document.querySelector(".pad:not(.ops)");
+  if (!pad) return false;
+  const allowDot = padAllowsDot();
+  const math = padUsesMath();
+  const wantDot = allowDot || math ? "1" : "0";
+  if (pad.dataset.allowDot === wantDot) return true;
+  const wrap = document.createElement("div");
+  wrap.innerHTML = numPad(allowDot, math);
+  const nextPad = wrap.querySelector(".pad:not(.ops)");
+  const nextOps = wrap.querySelector(".pad.ops");
+  if (!nextPad) return false;
+  pad.replaceWith(nextPad);
+  const ops = document.querySelector(".pad.ops");
+  if (ops && nextOps) ops.replaceWith(nextOps);
+  else if (!ops && nextOps) nextPad.after(nextOps);
+  else if (ops && !nextOps) ops.remove();
+  return true;
+}
+
+function countDomMatches() {
+  const math = packMath();
+  const bags = document.querySelector('[data-action="field"][data-field="bags"]');
+  const boxes = document.querySelector('[data-action="field"][data-field="boxes"]');
+  const bagSize = document.querySelector('[data-action="field"][data-field="bagSize"]');
+  const looseRow = document.querySelector('[data-action="field"][data-field="loose"]');
+  if (!!bagSize !== !!state.editPacks) return false;
+  if (!!bags !== !!(math.perBag || state.editPacks)) return false;
+  if (!!boxes !== !!(math.perBox || state.editPacks)) return false;
+  if (!!looseRow !== !!(state.editPacks || (math.using && (math.perBag || math.perBox)))) return false;
+  return true;
+}
+
+function paintCountPad() {
+  if (!countDomMatches()) return false;
+  const math = packMath();
+  paintFieldValues();
+  if (!math.using) {
+    setPadText("exprFigure", state.loose || "0");
+    setPadText("exprLive", exprLive(state.loose));
+    const input = document.getElementById("countExpr");
+    if (input && input.value !== state.loose) input.value = state.loose;
+    setPadHtml("exprTotal", countTotalHtml(math));
+  } else {
+    const bagsLbl = document.querySelector('[data-action="field"][data-field="bags"] .lbl');
+    const boxesLbl = document.querySelector('[data-action="field"][data-field="boxes"] .lbl');
+    if (bagsLbl) bagsLbl.innerHTML = `Inners${math.perBag ? `<span class="hint"> · ${esc(formatNumber(math.perBag))} each</span>` : ""}`;
+    if (boxesLbl) boxesLbl.innerHTML = `${esc(capWord(boxWord(), 2))}${math.perBox ? `<span class="hint"> · ${esc(formatNumber(math.perBox))} each</span>` : ""}`;
+    setPadText("exprLive", countActiveLive());
+    const equation = describePackCount({
+      bags: math.nBags,
+      perBag: math.perBag,
+      boxes: math.nBoxes,
+      perBox: math.perBox,
+      loose: math.nLoose,
+      packWord: boxWord(),
+    });
+    setPadHtml("exprTotal", packTotalHtml(math, equation));
+  }
+  const save = document.querySelector('[data-action="save-count"]');
+  if (save) save.disabled = !math.canSave;
+  return !!document.querySelector(".pad");
+}
+
+function paintPadScreen() {
+  if (!padScreen() || !document.querySelector(".pad")) return false;
+  const y = window.scrollY;
+  paintPadKeys();
+  if (state.screen === "count" && !paintCountPad()) return false;
+  else if (state.screen === "weight") {
+    paintFieldValues();
+    setPadHtml("weightMath", weightMathHtml());
+    const save = document.querySelector('[data-action="save-weight"]');
+    if (save) save.disabled = !(state.lb || state.oz);
+  } else if (state.screen === "new-tickets" || state.screen === "off-list-tickets") {
+    const figure = document.querySelector(".figure");
+    if (figure) figure.textContent = state.ticketInput || "0";
+    const save = document.querySelector(state.screen === "new-tickets" ? '[data-action="save-new-item"]' : '[data-action="save-off-list-tickets"]');
+    if (save) save.disabled = state.ticketInput === "";
+  } else if (state.screen === "per10") {
+    paintFieldValues();
+    const ounces = Number(state.perOzOz);
+    const save = document.querySelector('[data-action="save-per10"]');
+    if (save) save.disabled = !(Number(state.per10) > 0 && ounces > 0);
+  } else if (state.screen === "measure" || state.screen === "back-full") {
+    const figure = document.querySelector(".figure");
+    if (figure) figure.textContent = state.measureInput || "0";
+    const save = document.querySelector(state.screen === "measure" ? '[data-action="save-measure"]' : '[data-action="save-back-full"]');
+    if (save) save.disabled = !(Number(state.measureInput) > 0);
+  } else if (state.screen === "new-container") {
+    paintFieldValues();
+    const save = document.querySelector('[data-action="save-new-container"]');
+    if (save) save.disabled = !state.newContainerName.trim() || (state.newContainerLb === "" && state.newContainerOz === "");
+  }
+  if (window.scrollY !== y) window.scrollTo(0, y);
+  return true;
+}
+
 function padPress(key) {
   const countMath = state.screen === "count";
   let allowDot = (state.screen === "weight" && state.weightField === "oz")
@@ -2605,7 +2798,7 @@ function padPress(key) {
     if (value.length >= limit) return;
     set(!countMath && value === "0" ? key : value + key);
   }
-  render();
+  if (!paintPadScreen()) render(true);
 }
 
 function backTarget() {
@@ -2945,7 +3138,7 @@ function onClick(event) {
       } else if (button.dataset.field === "peroz") state.perOzField = "oz";
       else if (button.dataset.field === "per10") state.perOzField = "pieces";
       else state.countField = button.dataset.field;
-      render();
+      if (!paintPadScreen()) render(true);
       break;
     case "pad":
       padPress(button.dataset.key);
@@ -2964,7 +3157,7 @@ function onClick(event) {
         if (!enteredBagSize()) state.countField = "bagSize";
         else if (!enteredBoxSize()) state.countField = "boxSize";
       }
-      render();
+      render(true);
       break;
     case "save-count":
       saveCountScreen();
@@ -3112,16 +3305,12 @@ function onInput(event) {
   }
   if (event.target.id === "countExpr") {
     state.loose = event.target.value;
-    const fig = document.getElementById("exprFigure");
-    const live = document.getElementById("exprLive");
-    const shown = exprLive(state.loose);
-    if (fig) fig.textContent = state.loose || "0";
-    if (live) live.textContent = shown;
-    const totalEl = document.getElementById("exprTotal");
-    const save = document.querySelector('[data-action="save-count"]');
-    const total = countTotal();
-    if (totalEl) totalEl.textContent = total == null ? "" : formatNumber(total) + " pcs";
-    if (save) save.disabled = state.loose === "" || total == null;
+    if (!paintPadScreen()) {
+      const fig = document.getElementById("exprFigure");
+      const live = document.getElementById("exprLive");
+      if (fig) fig.textContent = state.loose || "0";
+      if (live) live.textContent = exprLive(state.loose);
+    }
     return;
   }
   if (event.target.id === "containerName") {

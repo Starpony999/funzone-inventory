@@ -1703,10 +1703,12 @@ function namesAtStore(store) {
 }
 
 // Items the other store has that this store does not, using the same name search.
+// Other-store suggestions stay hidden while this store still has a match.
 export function searchOtherStore(store, query) {
   const other = otherStoreId(store);
   const q = String(query || "").trim();
   if (!other || !q) return [];
+  if (searchCatalog(store, q).length) return [];
   const here = namesAtStore(store);
   return searchCatalog(other, q).filter((item) => !here.has(item.name.toLowerCase())).slice(0, 8);
 }

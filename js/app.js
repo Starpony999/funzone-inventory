@@ -1029,9 +1029,9 @@ function otherStoreMatches(query) {
   return searchOtherStore(state.store, query);
 }
 
-function otherStoreSection(query) {
+function otherStoreSection(query, currentCount) {
   const other = otherStoreId(state.store);
-  if (!other || !String(query || "").trim()) return "";
+  if (!other || !String(query || "").trim() || currentCount > 0) return "";
   if (!otherStoreReady()) {
     return `<p class="other-store-label">Looking at ${esc(other)}…</p>`;
   }
@@ -1048,7 +1048,7 @@ function otherStoreSection(query) {
 }
 
 function pickEmpty(items) {
-  const extra = otherStoreSection(state.search);
+  const extra = otherStoreSection(state.search, items.length);
   if (items.length > 0 || !state.search.trim()) return extra;
   return `
     <div class="muted" style="padding:8px 4px 4px">No match. Try fewer letters, or add it as a new product.</div>
@@ -2029,14 +2029,14 @@ function paintSuggestions() {
       <span>${esc(item.name)}</span>
       <span class="ticket-num">${item.tickets == null ? "" : esc(formatNumber(item.tickets))}</span>
     </button>`).join("");
-  const other = otherStoreSection(query);
+  const other = otherStoreSection(query, suggestions.length);
   const empty = suggestions.length || matched
     ? other
     : `<div class="muted" style="padding:8px 4px 4px">No match.</div>
        ${other}
        <button type="button" class="btn primary" data-action="add-from-search">Add as a new product</button>`;
   box.innerHTML = groupButton + rows + empty;
-  if (query) loadOtherCatalog();
+  if (query && !suggestions.length) loadOtherCatalog();
 }
 
 function loadOtherCatalog() {
@@ -3179,7 +3179,7 @@ function onInput(event) {
     if (!list) return;
     const items = filteredItems();
     list.innerHTML = pickButtons(items) + pickEmpty(items);
-    loadOtherCatalog();
+    if (state.search.trim() && !items.length) loadOtherCatalog();
   }
 }
 

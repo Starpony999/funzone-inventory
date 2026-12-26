@@ -52,7 +52,9 @@ export const SECTIONS = ["Front", "Back", "Break Room"];
 // Version 7 adds a missing item to the current month tab when a count is saved.
 // Version 8 writes to the named month tab, skips a negative leftover from an
 // earlier month, and ignores a repeated applyCount jobId.
-export const EXPECTED_SCRIPT_VERSION = 8;
+// Version 9 stores Pieces per inner and Pieces per case on the Barcodes tab
+// and shares those sizes across WPR and CPR.
+export const EXPECTED_SCRIPT_VERSION = 9;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -595,7 +597,7 @@ function jobKey(job) {
   if (job.action === "saveFullBin" || job.action === "saveFrontCount") {
     return "measure:" + job.action + ":" + job.store + ":" + job.item;
   }
-  if (job.action === "savePackSize") return "pack:" + job.store + ":" + job.item;
+  if (job.action === "savePackSize") return "pack:" + packJobKey(job.item);
   if (job.action === "saveContainer") return "container:" + String(job.name || "").toLowerCase();
   if (job.action === "saveBackFull") return "backfull:" + job.store + ":" + job.item + ":" + job.container;
   if (job.action === "undoBarcode") return "undo:" + job.store + ":" + job.code;
@@ -860,6 +862,11 @@ function enqueue(job) {
         existing.unit = job.unit;
         existing.bag = job.bag;
         existing.box = job.box;
+        existing.inner = job.inner;
+        existing.case = job.case;
+        existing.code = job.code;
+        existing.item = job.item;
+        existing.store = job.store;
         existing.clear = !!job.clear;
       }
       if (job.action === "saveContainer") {
@@ -962,6 +969,7 @@ function applyCatalog(store, payload) {
 function applyBarcodes(rows) {
   mem.barcodes = { rows, fetchedAt: Date.now() };
   writeJSON(KEYS.barcodes, mem.barcodes);
+  applyBarcodePacks(rows);
 }
 
 const refreshInflight = new Map();
@@ -2259,14 +2267,149 @@ export function clearSession() {
   writeJSON(KEYS.session, session);
 }
 
+function packAliasNames(itemName) {
+  const names = [];
+  const add = (value) => {
+    const trimmed = String(value || "").trim();
+    if (!trimmed) return;
+    const key = trimmed.replace(/\s+/g, " ").toLowerCase();
+    if (names.some((name) => name.replace(/\s+/g, " ").toLowerCase() === key)) return;
+    names.push(trimmed);
+  };
+  add(itemName);
+  const wanted = new Set(names.map((name) => name.replace(/\s+/g, " ").toLowerCase()));
+  const rows = cachedBarcodeRows() || REAL_BARCODES;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      const wpr = String(row.WPR || "").trim();
+      const cpr = String(row.CPR || "").trim();
+      const hit = (wpr && wanted.has(wpr.replace(/\s+/g, " ").toLowerCase()))
+        || (cpr && wanted.has(cpr.replace(/\s+/g, " ").toLowerCase()));
+      if (!hit) continue;
+      const before = names.length;
+      add(wpr);
+      add(cpr);
+      if (wpr) wanted.add(wpr.replace(/\s+/g, " ").toLowerCase());
+      if (cpr) wanted.add(cpr.replace(/\s+/g, " ").toLowerCase());
+      if (names.length !== before) grew = true;
+    }
+  }
+  return names;
+}
+
+function packNameKey(name) {
+  return "name:" + String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function packJobKey(itemName) {
+  const aliases = packAliasNames(itemName).map((name) => name.replace(/\s+/g, " ").toLowerCase()).sort();
+  return aliases[0] || String(itemName || "").trim().toLowerCase();
+}
+
+function packRecordForName(itemName) {
+  const packs = readPacks();
+  const aliases = packAliasNames(itemName);
+  for (const name of aliases) {
+    const shared = packRecord(packs[packNameKey(name)]);
+    if (shared) return shared;
+  }
+  for (const name of aliases) {
+    for (const store of ["WPR", "CPR"]) {
+      const legacy = packRecord(packs[store + ":" + name]);
+      if (legacy) return legacy;
+    }
+  }
+  const wanted = new Set(aliases.map((name) => name.replace(/\s+/g, " ").toLowerCase()));
+  for (const [key, value] of Object.entries(packs)) {
+    const split = key.indexOf(":");
+    if (split < 0) continue;
+    const item = key.slice(split + 1).trim().replace(/\s+/g, " ").toLowerCase();
+    if (!wanted.has(item)) continue;
+    const record = packRecord(value);
+    if (record) return record;
+  }
+  return null;
+}
+
+function writeSharedPack(itemName, record) {
+  const packs = readPacks();
+  for (const name of packAliasNames(itemName)) {
+    packs[packNameKey(name)] = record;
+    packs["WPR:" + name] = record;
+    packs["CPR:" + name] = record;
+  }
+  mem.packs = packs;
+  writeJSON(KEYS.packs, packs);
+}
+
+function barcodeRowPack(row) {
+  if (!row || typeof row !== "object") return null;
+  const record = packFromSheetRow(row);
+  if (!record || (!record.bag && !record.box)) return null;
+  return { bag: record.bag, box: record.box, explicit: true };
+}
+
+function applyBarcodePacks(rows) {
+  const packs = readPacks();
+  let changed = false;
+  for (const row of rows || []) {
+    const record = barcodeRowPack(row);
+    if (!record) continue;
+    for (const name of [row.WPR, row.CPR]) {
+      const trimmed = String(name || "").trim();
+      if (!trimmed) continue;
+      packs[packNameKey(trimmed)] = record;
+      packs["WPR:" + trimmed] = record;
+      packs["CPR:" + trimmed] = record;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  mem.packs = packs;
+  writeJSON(KEYS.packs, packs);
+}
+
+function preferCompletePack(current, incoming) {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  const currentScore = (current.bag ? 1 : 0) + (current.box ? 1 : 0);
+  const incomingScore = (incoming.bag ? 1 : 0) + (incoming.box ? 1 : 0);
+  if (incomingScore > currentScore) {
+    return {
+      bag: incoming.bag != null ? incoming.bag : current.bag,
+      box: incoming.box != null ? incoming.box : current.box,
+      explicit: incoming.explicit || current.explicit,
+    };
+  }
+  return {
+    bag: current.bag != null ? current.bag : incoming.bag,
+    box: current.box != null ? current.box : incoming.box,
+    explicit: current.explicit || incoming.explicit,
+  };
+}
+
+function namesWithBarcodePacks() {
+  const names = new Set();
+  for (const row of cachedBarcodeRows() || []) {
+    if (!barcodeRowPack(row)) continue;
+    for (const name of [row.WPR, row.CPR]) {
+      const key = String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+      if (key) names.add(key);
+    }
+  }
+  return names;
+}
+
 export function getItemPacks(store, itemName) {
-  const record = packRecord(readPacks()[store + ":" + itemName]);
+  const record = packRecordForName(itemName) || packRecord(readPacks()[store + ":" + itemName]);
   if (!record) return null;
   return { bag: record.bag, box: record.box, explicit: record.explicit };
 }
 
 export function getPack(store, itemName) {
-  const record = packRecord(readPacks()[store + ":" + itemName]);
+  const record = packRecordForName(itemName) || packRecord(readPacks()[store + ":" + itemName]);
   if (!record || (!record.bag && !record.box)) return null;
   if (record.bag && record.box) {
     return { size: record.box, unit: "box", bag: record.bag, box: record.box };
@@ -2281,10 +2424,23 @@ export function getPackSize(store, itemName) {
 }
 
 function writePackRecord(store, name, record) {
+  writeSharedPack(name, record);
   const packs = readPacks();
   packs[store + ":" + name] = record;
   mem.packs = packs;
   writeJSON(KEYS.packs, packs);
+}
+
+function packSaveCode(store, name) {
+  const codes = barcodesForName(store, name);
+  if (codes.length) return codes[0];
+  const other = otherStoreId(store);
+  if (!other) return "";
+  for (const alias of packAliasNames(name)) {
+    const found = barcodesForName(other, alias);
+    if (found.length) return found[0];
+  }
+  return "";
 }
 
 // Remember how many pieces are in one pack. Inner and case are the names on screen.
@@ -2305,10 +2461,13 @@ export function savePackSize(store, itemName, size, unit) {
       action: "savePackSize",
       store,
       item: name,
+      code: packSaveCode(store, name),
       size: count,
       unit: word,
       bag: word === "bag" ? count : "",
       box: word === "bag" ? "" : count,
+      inner: word === "bag" ? count : "",
+      case: word === "bag" ? "" : count,
     });
   }
   return { size: count, unit: word };
@@ -2321,8 +2480,7 @@ export function saveItemPacks(store, itemName, bag, box) {
   const perBag = positivePack(bag);
   const perBox = positivePack(box);
   if (!name || (store !== "WPR" && store !== "CPR")) return null;
-  const key = store + ":" + name;
-  const had = packRecord(readPacks()[key]);
+  const had = packRecordForName(name);
   writePackRecord(store, name, { bag: perBag, box: perBox, explicit: true });
   if (sheetEnabled() && !getTesting().skipItems) {
     if (!perBag && !perBox) {
@@ -2331,9 +2489,12 @@ export function saveItemPacks(store, itemName, bag, box) {
           action: "savePackSize",
           store,
           item: name,
+          code: packSaveCode(store, name),
           clear: true,
           bag: "",
           box: "",
+          inner: "",
+          case: "",
           size: "",
           unit: "",
         });
@@ -2343,10 +2504,13 @@ export function saveItemPacks(store, itemName, bag, box) {
         action: "savePackSize",
         store,
         item: name,
+        code: packSaveCode(store, name),
         size: perBox || perBag,
         unit: perBox ? "box" : "bag",
         bag: perBag || "",
         box: perBox || "",
+        inner: perBag || "",
+        case: perBox || "",
       });
     }
   }
@@ -2523,13 +2687,24 @@ export function undoBarcodeLink(linkId) {
 
 function applyPackSizes(rows) {
   const packs = readPacks();
+  const barcodePacked = namesWithBarcodePacks();
+  const mergedByName = new Map();
   for (const row of rows || []) {
-    const store = row && (row.store === "CPR" ? "CPR" : row.store === "WPR" ? "WPR" : "");
     const name = String(row && row.item || "").trim();
-    if (!store || !name) continue;
-    const merged = mergePackRow(packs[store + ":" + name], row);
-    if (!merged) continue;
-    packs[store + ":" + name] = merged;
+    if (!name) continue;
+    const aliases = packAliasNames(name);
+    if (aliases.some((alias) => barcodePacked.has(alias.replace(/\s+/g, " ").toLowerCase()))) continue;
+    const key = packJobKey(name);
+    const current = mergedByName.get(key) || packRecordForName(name);
+    const incoming = mergePackRow(current, { ...row, store: row.store || "WPR" });
+    if (!incoming) continue;
+    const merged = preferCompletePack(current, incoming);
+    mergedByName.set(key, merged);
+    for (const alias of aliases) {
+      packs[packNameKey(alias)] = merged;
+      packs["WPR:" + alias] = merged;
+      packs["CPR:" + alias] = merged;
+    }
   }
   mem.packs = packs;
   writeJSON(KEYS.packs, packs);

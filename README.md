@@ -28,6 +28,8 @@ The menu has a Testing mode. "Don't save counts", "Don't save barcodes", and "Do
 
 Barcodes stay strings so leading zeros are kept. The six real starter barcodes are still in this file for phones that are not connected yet. `075656049338` is Oh So Jelle Taba Pets at Wentzville and Oh So Jelle Pets at Cottleville. Cottleville does not carry the headphones (`097138501967`). Squeeze Pyramid (`097138502094`) is not on either September list, so an unconnected phone asks which item it is.
 
+Inner and case sizes are shared across the two stores. They live on the Barcodes tab when the item has a barcode row, and the phone still reads the older Pack Sizes tab for an item that does not.
+
 ## Run it locally
 
 No build step. From this folder:

@@ -260,3 +260,203 @@ describe("apps script applyCount", { concurrency: false }, () => {
     assert.equal(script.current.value("MadLab Wonder Dough", "K"), -6);
   });
 });
+
+function makeGridSheet(name, rows) {
+  const grid = rows.map((row) => row.slice());
+
+  function ensure(row, col) {
+    while (grid.length < row) grid.push([]);
+    while (grid[row - 1].length < col) grid[row - 1].push("");
+  }
+
+  function cell(row, col) {
+    ensure(row, col);
+    return {
+      getValue: () => grid[row - 1][col - 1] ?? "",
+      setValue: (value) => {
+        ensure(row, col);
+        grid[row - 1][col - 1] = value;
+      },
+      getFormula: () => "",
+      setFormula: () => {},
+      getDisplayValue: () => String(grid[row - 1][col - 1] ?? ""),
+      getDisplayValues: () => [[String(grid[row - 1][col - 1] ?? "")]],
+      setNumberFormat: () => {},
+      setNote: () => {},
+      setFontWeight: () => {},
+      clearContent: () => {
+        ensure(row, col);
+        grid[row - 1][col - 1] = "";
+      },
+    };
+  }
+
+  return {
+    name,
+    grid,
+    getName: () => name,
+    getLastRow: () => {
+      for (let r = grid.length; r >= 1; r--) {
+        if ((grid[r - 1] || []).some((value) => value !== "" && value != null)) return r;
+      }
+      return 0;
+    },
+    getLastColumn: () => {
+      let last = 0;
+      for (const row of grid) {
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] !== "" && row[c] != null) last = Math.max(last, c + 1);
+        }
+      }
+      return last;
+    },
+    getMaxColumns: () => 26,
+    setFrozenRows: () => {},
+    setColumnWidth: () => {},
+    getRange(row, col, numRows, numCols) {
+      const height = numRows || 1;
+      const width = numCols || 1;
+      if (height === 1 && width === 1) return cell(row, col);
+      return {
+        getValues: () => {
+          const out = [];
+          for (let r = 0; r < height; r++) {
+            const line = [];
+            for (let c = 0; c < width; c++) {
+              ensure(row + r, col + c);
+              line.push(grid[row - 1 + r][col - 1 + c] ?? "");
+            }
+            out.push(line);
+          }
+          return out;
+        },
+        getDisplayValues: () => {
+          const out = [];
+          for (let r = 0; r < height; r++) {
+            const line = [];
+            for (let c = 0; c < width; c++) {
+              ensure(row + r, col + c);
+              line.push(String(grid[row - 1 + r][col - 1 + c] ?? ""));
+            }
+            out.push(line);
+          }
+          return out;
+        },
+        getFormulas: () => Array.from({ length: height }, () => Array.from({ length: width }, () => "")),
+        setValues: (values) => {
+          for (let r = 0; r < height; r++) {
+            for (let c = 0; c < width; c++) {
+              ensure(row + r, col + c);
+              grid[row - 1 + r][col - 1 + c] = values[r][c];
+            }
+          }
+        },
+        setValue: (value) => {
+          ensure(row, col);
+          grid[row - 1][col - 1] = value;
+        },
+        setFontWeight: () => {},
+        setNote: () => {},
+      };
+    },
+  };
+}
+
+function loadPackScript() {
+  const inventory = loadScript();
+  const barcodes = makeGridSheet("Barcodes", [
+    ["Barcode", "WPR Item Name", "CPR Item Name", "Added By", "Date Added", "Notes", "WPR Guru Tickets (12/14)", "CPR Guru Tickets (12/14)"],
+    ["097138813374", "Silly face coil springs", "Silly Face Coil Spring", "Fun Zone app", "2026-10-28", "", "", ""],
+    ["91138873", "Silly face coil springs", "Silly Face Coil Spring", "Fun Zone app", "2026-10-28", "", "", ""],
+    ["030800000603", "Dum Dum Pops", "Dum Dum Pops", "Fun Zone app", "2026-10-28", "", "", ""],
+  ]);
+  const packs = makeGridSheet("Pack Sizes", [
+    ["Store", "Item", "Size", "Unit", "Pieces per inner", "Pieces per case"],
+    ["WPR", "Silly face coil springs", 50, "inner", 50, ""],
+    ["CPR", "Loose Unbarcoded Toy", 12, "case", "", 12],
+  ]);
+  const extra = new Map();
+  const barcodeBook = {
+    getName: () => "FunZone Barcodes",
+    getSheetByName: (wanted) => {
+      if (wanted === "Barcodes") return barcodes;
+      if (wanted === "Pack Sizes") return packs;
+      return extra.get(wanted) || null;
+    },
+    insertSheet: (wanted) => {
+      if (wanted === "Pack Sizes") return packs;
+      const sheet = makeGridSheet(wanted, [[]]);
+      extra.set(wanted, sheet);
+      return sheet;
+    },
+  };
+  inventory.context.SpreadsheetApp.openById = (id) => (
+    id === "1GmgIaz8z2V-zBXUak8iGjzDGNsWRVIITrLJ98GXiIdc" ? barcodeBook : inventory.context.SpreadsheetApp.open()
+  );
+  inventory.barcodes = barcodes;
+  inventory.packs = packs;
+  return inventory;
+}
+
+describe("apps script shared pack sizes", { concurrency: false }, () => {
+  test("saving inner and case writes both barcode rows and leaves columns A-H alone", () => {
+    const script = loadPackScript();
+    const before = script.barcodes.grid[0].slice(0, 8);
+    const saved = script.context.handle_({
+      pin: PIN,
+      action: "savePackSize",
+      store: "CPR",
+      item: "Silly Face Coil Spring",
+      inner: 50,
+      case: 100,
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.tab, "Barcodes");
+    assert.equal(saved.inner, 50);
+    assert.equal(saved.case, 100);
+    assert.deepEqual(script.barcodes.grid[0].slice(0, 8), before);
+    assert.equal(script.barcodes.grid[0][8], "Pieces per inner");
+    assert.equal(script.barcodes.grid[0][9], "Pieces per case");
+    assert.equal(script.barcodes.grid[1][8], 50);
+    assert.equal(script.barcodes.grid[1][9], 100);
+    assert.equal(script.barcodes.grid[2][8], 50);
+    assert.equal(script.barcodes.grid[2][9], 100);
+    const rows = script.context.readBarcodes_();
+    const silly = rows.find((row) => row.code === "097138813374");
+    assert.equal(silly.inner, 50);
+    assert.equal(silly.case, 100);
+    assert.equal(silly.WPR, "Silly face coil springs");
+    assert.equal(silly.CPR, "Silly Face Coil Spring");
+  });
+
+  test("an item with no barcode row still saves on Pack Sizes for either store", () => {
+    const script = loadPackScript();
+    const saved = script.context.handle_({
+      pin: PIN,
+      action: "savePackSize",
+      store: "WPR",
+      item: "Loose Unbarcoded Toy",
+      inner: 6,
+      case: 12,
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.tab, "Pack Sizes");
+    assert.equal(saved.inner, 6);
+    assert.equal(saved.case, 12);
+    const packRow = script.packs.grid.find((row) => row[1] === "Loose Unbarcoded Toy");
+    assert.equal(packRow[4], 6);
+    assert.equal(packRow[5], 12);
+  });
+
+  test("catalog load copies Pack Sizes onto a barcode row that has no sizes yet", () => {
+    const script = loadPackScript();
+    script.context.syncBarcodePacksFromPackSizes_();
+    assert.equal(script.barcodes.grid[0][8], "Pieces per inner");
+    assert.equal(script.barcodes.grid[1][8], 50);
+    const catalog = script.context.handle_({ pin: PIN, action: "getCatalog", store: "WPR" });
+    assert.equal(catalog.ok, true);
+    assert.equal(catalog.scriptVersion, 9);
+    const silly = catalog.barcodes.find((row) => row.code === "097138813374");
+    assert.equal(silly.inner, 50);
+  });
+});

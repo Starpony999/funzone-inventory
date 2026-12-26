@@ -136,6 +136,7 @@ const state = {
   fromCamera: false,
   cameraDismissed: false,
   confirmClear: false,
+  confirmRemove: null,
   sheetNote: "",
   scriptUrl: "",
   scriptPin: "",
@@ -256,7 +257,7 @@ function render(keepScroll) {
   else if (keep) stopCamera();
   app.innerHTML = shell();
   window.scrollTo(0, y);
-  document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm));
+  document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm || state.confirmRemove != null));
   const fresh = document.getElementById("camWrap");
   if (keep && next === "show" && fresh) {
     fresh.replaceWith(live);
@@ -1755,7 +1756,57 @@ function dialog() {
   if (state.groupConfirm) return groupDialog();
   if (state.dupDraft && state.section) return dupDialog();
   if (state.confirmClear) return clearDialog();
+  if (state.confirmRemove != null) return removeDialog();
   return "";
+}
+
+function sectionLabel(store, section) {
+  const key = section === "Back" ? "back" : section === "Break Room" ? "breakRoom" : "front";
+  const found = getStoreLocations(store).find((location) => location.key === key);
+  return found && found.name ? found.name : section;
+}
+
+function removeDialog() {
+  const entry = state.entries.find((item) => item.id === state.confirmRemove);
+  if (!entry) return "";
+  const count = pieces(entry);
+  const amount = count == null ? "this count" : formatPieces(count);
+  const location = sectionLabel(entry.store, entry.section);
+  return `
+    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="removeTitle">
+      <div class="backdrop" data-action="cancel-remove"></div>
+      <div class="dialog">
+        <h2 id="removeTitle">Are you sure?</h2>
+        <p class="muted" style="margin-top:6px">Remove ${esc(amount)} of ${esc(entry.item)} from ${esc(location)} at ${esc(entry.store)}?</p>
+        <div class="stack">
+          <button class="btn danger solid" data-action="confirm-remove">Remove</button>
+          <button class="btn quiet" data-action="cancel-remove">Cancel</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function askRemove(id) {
+  const entry = state.entries.find((item) => item.id === id);
+  if (!entry) return;
+  state.confirmRemove = id;
+  render(true);
+  const cancel = document.querySelector('.dialog [data-action="cancel-remove"]');
+  if (cancel) cancel.focus();
+}
+
+function cancelRemove() {
+  if (state.confirmRemove == null) return;
+  state.confirmRemove = null;
+  render(true);
+}
+
+function finishRemove(id) {
+  removeCount(id);
+  state.entries = getCounts();
+  if (state.lastSaved === id) state.lastSaved = null;
+  state.confirmRemove = null;
+  render();
 }
 
 function countedDraft() {
@@ -2910,14 +2961,16 @@ function onClick(event) {
     case "edit":
       startEdit(Number(button.dataset.id));
       break;
-    case "remove": {
-      const id = Number(button.dataset.id);
-      removeCount(id);
-      state.entries = getCounts();
-      if (state.lastSaved === id) state.lastSaved = null;
-      render();
+    case "remove":
+      askRemove(Number(button.dataset.id));
       break;
-    }
+    case "confirm-remove":
+      if (state.confirmRemove == null) break;
+      finishRemove(state.confirmRemove);
+      break;
+    case "cancel-remove":
+      cancelRemove();
+      break;
     case "dup-add":
       commit({ ...state.dupDraft, section: dupSectionNow() }, []);
       break;
@@ -3030,6 +3083,11 @@ function onInput(event) {
 }
 
 function onKey(event) {
+  if (event.key === "Escape" && state.confirmRemove != null) {
+    event.preventDefault();
+    cancelRemove();
+    return;
+  }
   if (event.key === "Enter" && event.target.id === "typed") {
     event.preventDefault();
     submitSearch();

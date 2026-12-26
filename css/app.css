@@ -972,6 +972,8 @@ button.group-add {
 .dialog h2 { font-size: 20px; line-height: 26px; margin: 0; }
 .dialog .stack { margin-top: 16px; }
 .dialog .btn.quiet { width: 100%; min-height: 52px; }
+.dialog .btn.danger.solid { width: 100%; min-height: 52px; }
+.backdrop[data-action] { cursor: pointer; }
 
 .group-buttons .btn.group-open {
   min-height: 76px;

@@ -833,6 +833,8 @@ button.group-add {
 .group-total { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .sec { padding-top: 10px; }
 .sec-top { font-size: 14px; font-weight: 650; }
+.sec.extra .sec-top { font-weight: 550; color: var(--muted); }
+.sec-top span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rules { margin-top: 10px; border-top: 1px solid var(--line-subtle); }
 .entry {
   padding: 6px 0 6px 10px;

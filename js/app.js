@@ -21,6 +21,8 @@ import {
   getConnection,
   EXPECTED_SCRIPT_VERSION,
   getItems,
+  getItemSheetCounts,
+  getStoreLocations,
   groupsForStore,
   groupById,
   groupForQuery,
@@ -311,7 +313,7 @@ function scriptUpdateHtml() {
   return `
     <div class="note script-update">
       <strong>Your sheet script needs an update.</strong>
-      The newest saves, including an item copied from the other store, stay on this phone until the script is the new one.
+      Session cards cannot show Front, Back, and Break Room totals from the sheet until the script is the new one. Newest saves, including an item copied from the other store, also stay on this phone until then.
       Open the Apps Script project, select everything in Code.gs, and paste in the new file.
       Then Deploy → Manage deployments → the pencil → Version: New version → Deploy.
       The link and PIN stay the same. Come back here and tap Reload from sheet.
@@ -953,13 +955,7 @@ function commitGroup(mode) {
   state.screen = "saved";
   render();
   const savedId = state.lastSaved;
-  whenSheetIdle().then(() => {
-    state.entries = getCounts();
-    const fresh = state.entries.find((entry) => entry.id === savedId);
-    if (fresh) state.sheetNote = sheetNoteFor(fresh);
-    else if (getSheetStatus().error) state.sheetNote = getSheetStatus().message;
-    if (state.screen === "saved" && state.lastSaved === savedId) render();
-  });
+  whenSheetIdle().then(() => refreshAfterSheet(savedId));
 }
 
 function otherStoreReady() {
@@ -1533,8 +1529,7 @@ function savedScreen() {
     ${sessionList()}`;
 }
 
-function sessionList() {
-  if (!state.entries.length) return "";
+function sessionGroups() {
   const order = [];
   const groups = {};
   state.entries.forEach((entry) => {
@@ -1545,45 +1540,149 @@ function sessionList() {
     }
     groups[key].push(entry);
   });
-  const cards = order.map((key) => {
-    const list = groups[key];
-    const first = list[0];
-    const secTotals = [];
-    SECTIONS.forEach((section) => {
-      const inSection = list.filter((entry) => entry.section === section);
-      if (!inSection.length) return;
-      let total = 0;
-      let unknown = false;
-      inSection.forEach((entry) => {
-        const count = pieces(entry);
-        if (count == null) unknown = true;
-        else total += count;
-      });
-      secTotals.push({ section, total, unknown, count: inSection.length });
-    });
-    const grand = secTotals.reduce((sum, row) => sum + row.total, 0);
-    const anyUnknown = secTotals.some((row) => row.unknown);
-    const dupSection = secTotals.some((row) => row.count > 1);
-    const formula = secTotals.length > 1
-      ? secTotals.map((row) => row.section + " " + formatNumber(row.total)).join(" + ") + " = " + formatNumber(grand)
-      : "";
-    const fresh = list.some((entry) => entry.id === state.lastSaved);
-    const sections = secTotals.map((row) => {
-      const rows = list.filter((entry) => entry.section === row.section).map((entry) => `
+  return { order, groups };
+}
+
+function entryButtons(entry) {
+  return `
         <div class="entry ${entry.id === state.lastSaved ? "fresh" : ""}">
           <p>${esc(describeEntry(entry))} → <b>${esc(formatPieces(pieces(entry)))}</b></p>
           <div class="btns">
             <button class="btn small" data-action="edit" data-id="${entry.id}">Edit</button>
             <button class="btn small danger" data-action="remove" data-id="${entry.id}">Remove</button>
           </div>
+        </div>`;
+}
+
+function appliedPieces(entry) {
+  const applied = entry.sheetApplied || {};
+  if (entry.kind === "weight") {
+    if (!entry.perOz) return Number(applied.ounces) ? null : 0;
+    return Math.round(Number(applied.ounces || 0) * entry.perOz);
+  }
+  if (entry.kind === "bin") {
+    if (!entry.fullBin) return Number(applied.quarters) ? null : 0;
+    return Math.round(entry.fullBin * Number(applied.quarters || 0) / 4);
+  }
+  return Number(applied.pieces) || 0;
+}
+
+// Saved, pending, and queued lines are already in the sheet cache.
+// A local or testing line only adds the part that is not already in that cache,
+// so editing a previously saved count cannot add the old amount again.
+function unsyncedPieces(entry) {
+  if (entry.sheetSync === "saved" || entry.sheetSync === "partial" || entry.sheetSync === "pending" || entry.sheetSync === "queued") {
+    return 0;
+  }
+  const current = pieces(entry);
+  const applied = appliedPieces(entry);
+  if (current == null || applied == null) return null;
+  return current - applied;
+}
+
+function addLocalOnlyCounts(counts, list) {
+  const next = { ...counts };
+  let unknown = false;
+  for (const entry of list) {
+    const count = unsyncedPieces(entry);
+    if (count == null) {
+      unknown = true;
+      continue;
+    }
+    if (!count) continue;
+    if (entry.kind === "weight") next.weightPieces += count;
+    else if (entry.kind === "bin") next.binPieces += count;
+    else if (entry.section === "Front") next.front += count;
+    else if (entry.section === "Back") next.back += count;
+    else if (entry.section === "Break Room") next.breakRoom += count;
+    next.total += count;
+  }
+  next.unknown = unknown;
+  return next;
+}
+
+function sheetCardCounts(first, list) {
+  const sheet = getItemSheetCounts(first.store, first.item);
+  if (!sheet) return null;
+  return addLocalOnlyCounts(sheet, list);
+}
+
+function locationRows(first, list, counts) {
+  const locations = getStoreLocations(first.store);
+  return locations.map((location) => {
+    const section = location.key === "back" ? "Back" : location.key === "breakRoom" ? "Break Room" : "Front";
+    const rows = list.filter((entry) => entry.section === section).map(entryButtons).join("");
+    const amount = counts[location.key] || 0;
+    return `
+        <div class="sec">
+          <div class="sec-top"><span>${esc(location.name)}</span><span>${esc(formatNumber(amount))} pcs</span></div>
+          ${rows}
+        </div>`;
+  }).join("");
+}
+
+function extraCountRows(list, counts) {
+  const extras = [];
+  if (counts.howManyInFront) extras.push({ label: "How many in front", amount: counts.howManyInFront });
+  if (counts.weightPieces || list.some((entry) => entry.kind === "weight" && unsyncedPieces(entry))) {
+    extras.push({ label: "Weight", amount: counts.weightPieces || 0 });
+  }
+  if (counts.binPieces || list.some((entry) => entry.kind === "bin" && unsyncedPieces(entry))) {
+    extras.push({ label: "Bins", amount: counts.binPieces || 0 });
+  }
+  return extras.map((row) => `
+        <div class="sec extra">
+          <div class="sec-top"><span>${esc(row.label)}</span><span>${esc(formatNumber(row.amount))} pcs</span></div>
         </div>`).join("");
-      return `
+}
+
+function sessionCardFromSheet(first, list) {
+  const counts = sheetCardCounts(first, list);
+  if (!counts) return "";
+  const dupSection = SECTIONS.some((section) => list.filter((entry) => entry.section === section).length > 1);
+  const fresh = list.some((entry) => entry.id === state.lastSaved);
+  return `
+      <article class="card group ${fresh ? "fresh" : ""}">
+        <div class="group-top">
+          <div class="group-name">${esc(first.item)}</div>
+          <div class="group-total">${esc(formatNumber(counts.total))} pcs</div>
+        </div>
+        <div class="small" style="margin-top:2px">${esc(first.store)} · ${esc(formatTickets(first.tickets))}${counts.unknown ? " · some pieces unknown" : ""}</div>
+        ${dupSection ? `<div class="small warn" style="margin-top:4px">Counted more than once in the same section</div>` : ""}
+        <div class="rules">${locationRows(first, list, counts)}${extraCountRows(list, counts)}</div>
+      </article>`;
+}
+
+function sessionCardFromEntries(first, list) {
+  const secTotals = [];
+  SECTIONS.forEach((section) => {
+    const inSection = list.filter((entry) => entry.section === section);
+    if (!inSection.length) return;
+    let total = 0;
+    let unknown = false;
+    inSection.forEach((entry) => {
+      const count = pieces(entry);
+      if (count == null) unknown = true;
+      else total += count;
+    });
+    secTotals.push({ section, total, unknown, count: inSection.length });
+  });
+  const grand = secTotals.reduce((sum, row) => sum + row.total, 0);
+  const anyUnknown = secTotals.some((row) => row.unknown);
+  const dupSection = secTotals.some((row) => row.count > 1);
+  const formula = secTotals.length > 1
+    ? secTotals.map((row) => row.section + " " + formatNumber(row.total)).join(" + ") + " = " + formatNumber(grand)
+    : "";
+  const fresh = list.some((entry) => entry.id === state.lastSaved);
+  const sections = secTotals.map((row) => {
+    const rows = list.filter((entry) => entry.section === row.section).map(entryButtons).join("");
+    return `
         <div class="sec">
           <div class="sec-top"><span>${esc(row.section)}</span><span>${esc(formatNumber(row.total))} pcs</span></div>
           ${rows}
         </div>`;
-    }).join("");
-    return `
+  }).join("");
+  return `
       <article class="card group ${fresh ? "fresh" : ""}">
         <div class="group-top">
           <div class="group-name">${esc(first.item)}</div>
@@ -1593,6 +1692,15 @@ function sessionList() {
         ${dupSection ? `<div class="small warn" style="margin-top:4px">Counted more than once in the same section</div>` : ""}
         <div class="rules">${sections}</div>
       </article>`;
+}
+
+function sessionList() {
+  if (!state.entries.length) return "";
+  const { order, groups } = sessionGroups();
+  const cards = order.map((key) => {
+    const list = groups[key];
+    const first = list[0];
+    return sessionCardFromSheet(first, list) || sessionCardFromEntries(first, list);
   }).join("");
   const noun = order.length === 1 ? "item" : "items";
   return `
@@ -1600,6 +1708,37 @@ function sessionList() {
       <h2>Counted this session (${order.length} ${noun})</h2>
       <div class="stack">${cards}</div>
     </section>`;
+}
+
+function refreshSessionDom() {
+  const current = document.querySelector(".session");
+  const html = sessionList();
+  if (!html) {
+    if (current) current.remove();
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.innerHTML = html;
+  const next = wrap.firstElementChild;
+  if (!next) return;
+  if (current) current.replaceWith(next);
+  else {
+    const buttons = document.querySelector(".group-buttons");
+    if (buttons) buttons.after(next);
+  }
+}
+
+function refreshAfterSheet(savedId) {
+  state.entries = getCounts();
+  const fresh = state.entries.find((entry) => entry.id === savedId);
+  if (fresh) state.sheetNote = sheetNoteFor(fresh);
+  else if (getSheetStatus().error) state.sheetNote = getSheetStatus().message;
+  if (state.lastSaved !== savedId) return;
+  if (state.screen === "saved") render();
+  else if (state.screen === "scan") {
+    if (cameraIsOn()) refreshSessionDom();
+    else render();
+  }
 }
 
 function dialog() {
@@ -2147,13 +2286,7 @@ function commit(partial, replaceIds) {
   if (backToCamera) state.reloadNote = "Saved " + (saved && saved.item ? saved.item : "the count") + ".";
   render();
   const savedId = state.lastSaved;
-  whenSheetIdle().then(() => {
-    state.entries = getCounts();
-    const fresh = state.entries.find((entry) => entry.id === savedId);
-    if (fresh) state.sheetNote = sheetNoteFor(fresh);
-    else if (getSheetStatus().error) state.sheetNote = getSheetStatus().message;
-    if (state.screen === "saved" && state.lastSaved === savedId) render();
-  });
+  whenSheetIdle().then(() => refreshAfterSheet(savedId));
 }
 
 function chooseQuarter(quarters) {
@@ -2921,6 +3054,7 @@ function syncLiveLists() {
     const items = filteredItems();
     list.innerHTML = pickButtons(items) + pickEmpty(items);
   }
+  if (state.entries.length) refreshSessionDom();
 }
 
 function showCatalog(result, before) {

@@ -21,6 +21,25 @@
 import { SCRIPT_URL } from "./config.js";
 import { countSheetDelta, entryAmount, splitOunces } from "./sheetmap.js";
 
+const DEFAULT_LOCATIONS = [
+  { key: "front", column: "J", name: "Front" },
+  { key: "back", column: "K", name: "Back" },
+  { key: "breakRoom", column: "L", name: "Break Room" },
+];
+
+const COUNT_FIELDS = [
+  "pounds",
+  "ounces",
+  "weightPieces",
+  "howManyInFront",
+  "front",
+  "back",
+  "breakRoom",
+  "binPieces",
+  "binQuarters",
+  "total",
+];
+
 export const STORES = [
   { id: "WPR", name: "Wentzville" },
   { id: "CPR", name: "Cottleville" },
@@ -28,10 +47,9 @@ export const STORES = [
 
 export const SECTIONS = ["Front", "Back", "Break Room"];
 
-// The phone expects at least this Apps Script. Version 5 can copy a pieces-per-ounce
-// rate, a full-bin count, and a blank bin or back-container name when an item
-// is added from the other store.
-export const EXPECTED_SCRIPT_VERSION = 5;
+// The phone expects at least this Apps Script. Version 6 returns each item's
+// current Front, Back, Break Room, and Total counts from the month tab.
+export const EXPECTED_SCRIPT_VERSION = 6;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -236,6 +254,26 @@ function writeOutbox(jobs) {
   writeJSON(KEYS.outbox, jobs);
 }
 
+function sheetCount(value) {
+  if (value == null || value === "") return null;
+  if (typeof value === "boolean") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function hasSheetCounts(item) {
+  if (!item || typeof item !== "object") return false;
+  if (item.sheetCounts === true) return true;
+  return COUNT_FIELDS.some((key) => item[key] != null && item[key] !== "");
+}
+
+function sheetCountFields(item) {
+  if (!hasSheetCounts(item)) return { sheetCounts: false };
+  const counts = { sheetCounts: true };
+  for (const key of COUNT_FIELDS) counts[key] = sheetCount(item[key]) ?? 0;
+  return counts;
+}
+
 function sheetItems(store) {
   const block = readCatalog()[store];
   if (!block || !Array.isArray(block.items)) return null;
@@ -246,7 +284,138 @@ function sheetItems(store) {
     perOz: item.perOz > 0 ? Number(item.perOz) : null,
     barcode: item.barcode || null,
     frontCount: recordedCount(item.frontCount),
+    ...sheetCountFields(item),
   })).filter((item) => item.name);
+}
+
+function normalizeLocations(rows) {
+  if (!Array.isArray(rows) || !rows.length) return DEFAULT_LOCATIONS.map((row) => ({ ...row }));
+  const byKey = new Map();
+  for (const row of rows) {
+    const key = row && (row.key === "back" || row.key === "breakRoom" || row.key === "front") ? row.key : "";
+    if (!key) continue;
+    const fallback = DEFAULT_LOCATIONS.find((item) => item.key === key);
+    const name = String(row.name || "").trim() || fallback.name;
+    byKey.set(key, { key, column: fallback.column, name });
+  }
+  return DEFAULT_LOCATIONS.map((row) => byKey.get(row.key) || { ...row });
+}
+
+export function getStoreLocations(store) {
+  const block = readCatalog()[store];
+  return normalizeLocations(block && block.locations);
+}
+
+function catalogItem(store, name) {
+  const block = readCatalog()[store];
+  if (!block || !Array.isArray(block.items)) return null;
+  const wanted = String(name || "").trim().toLowerCase();
+  if (!wanted) return null;
+  return block.items.find((item) => String(item.name || "").trim().toLowerCase() === wanted) || null;
+}
+
+function writeCatalog() {
+  mem.catalog = readCatalog();
+  writeJSON(KEYS.catalog, mem.catalog);
+}
+
+function recomputeItemTotal(item) {
+  item.total = (Number(item.weightPieces) || 0)
+    + (Number(item.howManyInFront) || 0)
+    + (Number(item.front) || 0)
+    + (Number(item.back) || 0)
+    + (Number(item.breakRoom) || 0)
+    + (Number(item.binPieces) || 0);
+}
+
+function applyCountsToItem(item, counts) {
+  if (!item || !counts || typeof counts !== "object") return false;
+  let changed = false;
+  for (const key of COUNT_FIELDS) {
+    if (counts[key] == null || counts[key] === "") continue;
+    const next = sheetCount(counts[key]);
+    if (next == null) continue;
+    item[key] = next;
+    changed = true;
+  }
+  if (changed) item.sheetCounts = true;
+  return changed;
+}
+
+function applyUpdatesToItem(item, updates) {
+  if (!item || !updates || typeof updates !== "object") return false;
+  if (!hasSheetCounts(item)) return false;
+  let changed = false;
+  if (updates.J != null) { item.front = sheetCount(updates.J) ?? 0; changed = true; }
+  if (updates.K != null) { item.back = sheetCount(updates.K) ?? 0; changed = true; }
+  if (updates.L != null) { item.breakRoom = sheetCount(updates.L) ?? 0; changed = true; }
+  if (updates.F != null) { item.pounds = sheetCount(updates.F) ?? 0; changed = true; }
+  if (updates.G != null) { item.ounces = sheetCount(updates.G) ?? 0; changed = true; }
+  if (updates.U != null) { item.binQuarters = sheetCount(updates.U) ?? 0; changed = true; }
+  if (changed) {
+    if (item.perOz > 0) {
+      const ounces = (Number(item.pounds) || 0) * 16 + (Number(item.ounces) || 0);
+      item.weightPieces = Math.round(ounces * Number(item.perOz));
+    }
+    if (item.fullBin > 0) {
+      item.binPieces = Math.round(Number(item.fullBin) * (Number(item.binQuarters) || 0) / 4);
+    }
+    recomputeItemTotal(item);
+  }
+  return changed;
+}
+
+function nudgeItemCounts(item, section, delta) {
+  if (!item || !hasSheetCounts(item) || !delta) return false;
+  const pieces = Number(delta.pieces) || 0;
+  const ounces = Number(delta.ounces) || 0;
+  const quarters = Number(delta.quarters) || 0;
+  if (!pieces && !ounces && !quarters) return false;
+  if (pieces) {
+    if (section === "Front") item.front = (Number(item.front) || 0) + pieces;
+    else if (section === "Back") item.back = (Number(item.back) || 0) + pieces;
+    else if (section === "Break Room") item.breakRoom = (Number(item.breakRoom) || 0) + pieces;
+  }
+  if (ounces) {
+    const nextOz = Math.max(0, (Number(item.pounds) || 0) * 16 + (Number(item.ounces) || 0) + ounces);
+    const split = splitOunces(nextOz);
+    item.pounds = split.lb;
+    item.ounces = split.oz;
+    if (item.perOz > 0) item.weightPieces = Math.round(nextOz * Number(item.perOz));
+  }
+  if (quarters) {
+    item.binQuarters = Math.max(0, (Number(item.binQuarters) || 0) + quarters);
+    if (item.fullBin > 0) item.binPieces = Math.round(Number(item.fullBin) * item.binQuarters / 4);
+  }
+  recomputeItemTotal(item);
+  item.sheetCounts = true;
+  return true;
+}
+
+function nudgeCatalogCounts(store, name, section, delta) {
+  const item = catalogItem(store, name);
+  if (!nudgeItemCounts(item, section, delta)) return;
+  writeCatalog();
+}
+
+function overlayPendingCounts(store) {
+  const block = readCatalog()[store];
+  if (!block || !Array.isArray(block.items)) return;
+  if (!block.items.some((item) => hasSheetCounts(item))) return;
+  let changed = false;
+  for (const job of readOutbox()) {
+    if (job.action !== "applyCount" || job.store !== store) continue;
+    if (nudgeItemCounts(catalogItem(store, job.item), job.section, job.delta)) changed = true;
+  }
+  if (changed) writeCatalog();
+}
+
+export function getItemSheetCounts(store, itemName) {
+  const item = getItems(store).find((row) => row.name.toLowerCase() === String(itemName || "").trim().toLowerCase());
+  if (!item || !item.sheetCounts) return null;
+  const counts = { sheetCounts: true };
+  for (const key of COUNT_FIELDS) counts[key] = Number(item[key]) || 0;
+  return counts;
 }
 
 function readPerOzMap() {
@@ -555,8 +724,22 @@ function markEntry(entryId, sync, extra) {
   writeJSON(KEYS.session, session);
 }
 
+function applyCountResult(job, result) {
+  const item = catalogItem(job.store, job.item);
+  if (!item) return;
+  const payload = result || {};
+  const applied = payload.counts
+    ? applyCountsToItem(item, payload.counts)
+    : applyUpdatesToItem(item, payload.updates);
+  if (applied) writeCatalog();
+  overlayPendingCounts(job.store);
+}
+
 function markJobDone(job, result) {
-  if (job.action === "applyCount") reconcileCount(job, result || {});
+  if (job.action === "applyCount") {
+    reconcileCount(job, result || {});
+    applyCountResult(job, result || {});
+  }
   if (job.action === "addItem") clearItemPending(job.store, job.name);
   if (job.action === "saveBarcode") {
     clearBarcodePending(job.store, job.code);
@@ -600,6 +783,13 @@ function markJobFailed(job, err) {
       entry.sheetSync = "error";
       entry.sheetError = err.message;
       writeJSON(KEYS.session, session);
+    }
+    if (job.delta) {
+      nudgeCatalogCounts(job.store, job.item, job.section, {
+        pieces: -(Number(job.delta.pieces) || 0),
+        ounces: -(Number(job.delta.ounces) || 0),
+        quarters: -(Number(job.delta.quarters) || 0),
+      });
     }
   } else if (job.entryId != null) {
     markEntry(job.entryId, "queued", { sheetError: err.message || "" });
@@ -710,10 +900,12 @@ function applyCatalog(store, payload) {
   catalog[store] = {
     tab: payload.tab || "",
     items: Array.isArray(payload.items) ? payload.items : [],
+    locations: Array.isArray(payload.locations) ? payload.locations : null,
     fetchedAt: Date.now(),
   };
   mem.catalog = catalog;
   writeJSON(KEYS.catalog, catalog);
+  overlayPendingCounts(store);
 }
 
 function applyBarcodes(rows) {
@@ -1874,6 +2066,7 @@ export function saveCount(entry, replaceIds = []) {
   } else {
     stored.sheetApplied = entryAmount(stored);
     queueCount(stored, delta);
+    nudgeCatalogCounts(stored.store, stored.item, stored.section, delta);
   }
   writeJSON(KEYS.session, session);
   return session.entries.find((existing) => existing.id === savedId) || null;
@@ -1900,6 +2093,11 @@ export function removeCount(id) {
           ounces: -applied.ounces,
           quarters: -applied.quarters,
         },
+      });
+      nudgeCatalogCounts(existing.store, existing.item, existing.section, {
+        pieces: -applied.pieces,
+        ounces: -applied.ounces,
+        quarters: -applied.quarters,
       });
     }
   }

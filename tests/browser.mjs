@@ -930,7 +930,7 @@ try {
     window.fetch = async (_url, options) => {
       const body = JSON.parse(options.body);
       const reply = (data) => Promise.resolve({
-        text: async () => JSON.stringify({ scriptVersion: 7, ...data }),
+        text: async () => JSON.stringify({ scriptVersion: 8, ...data }),
       });
       if (body.action === "ping") return reply({ ok: true, message: "Connected." });
       if (body.action === "getCatalog") {

@@ -72,7 +72,12 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 // Version 7 adds a missing item to the current month tab when a count,
 // pieces-per-ounce, or bin measure is saved for that name, using Guru
 // tickets from Barcodes columns G/H when those cells have a whole number.
-var SCRIPT_VERSION = 7;
+// Version 8 writes applyCount to the named month tab when the phone sends
+// one, skips a negative leftover aimed at an earlier month, and ignores a
+// repeated jobId so a retried save is not added twice.
+var SCRIPT_VERSION = 8;
+var APPLIED_JOBS_KEY = "FZ_APPLIED_JOBS";
+var APPLIED_JOBS_MAX = 250;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -1124,11 +1129,89 @@ function findItemRow_(sheet, name) {
   return fuzzy;
 }
 
+function jobIdOf_(body) {
+  return String((body && (body.jobId || body.id)) || "").replace(/^\s+|\s+$/g, "");
+}
+
+function readAppliedJobs_() {
+  var raw = PropertiesService.getScriptProperties().getProperty(APPLIED_JOBS_KEY) || "[]";
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function jobAlreadyApplied_(jobId) {
+  if (!jobId) return false;
+  try {
+    if (CacheService.getScriptCache().get("fzjob:" + jobId)) return true;
+  } catch (err) {
+    // Cache is optional. The properties ring buffer still remembers the job.
+  }
+  var jobs = readAppliedJobs_();
+  for (var i = 0; i < jobs.length; i++) {
+    if (jobs[i] === jobId) return true;
+  }
+  return false;
+}
+
+function rememberJob_(jobId) {
+  if (!jobId) return;
+  try {
+    CacheService.getScriptCache().put("fzjob:" + jobId, "1", 21600);
+  } catch (err) {
+    // Ignore a cache write failure. Properties still keep the id.
+  }
+  var jobs = readAppliedJobs_().filter(function (id) { return id !== jobId; });
+  jobs.push(jobId);
+  if (jobs.length > APPLIED_JOBS_MAX) jobs = jobs.slice(jobs.length - APPLIED_JOBS_MAX);
+  PropertiesService.getScriptProperties().setProperty(APPLIED_JOBS_KEY, JSON.stringify(jobs));
+}
+
+function deltaIsNegative_(delta) {
+  delta = delta || {};
+  return (Number(delta.pieces) || 0) < 0
+    || (Number(delta.ounces) || 0) < 0
+    || (Number(delta.quarters) || 0) < 0;
+}
+
+function tabIsEarlier_(tabName, currentSheet) {
+  var given = parseTab_(tabName);
+  var current = parseTab_(currentSheet && currentSheet.getName());
+  if (!given || !current) return false;
+  return given.year * 12 + given.month < current.year * 12 + current.month;
+}
+
 function applyCount_(body) {
+  var jobId = jobIdOf_(body);
+  if (jobAlreadyApplied_(jobId)) {
+    return { ok: true, duplicate: true };
+  }
   var store = body.store === "CPR" ? "CPR" : "WPR";
   var now = storeNow_();
   var ss = openInventory_(now.year);
-  var sheet = ensureMonth_(ss, store);
+  var current = ensureMonth_(ss, store);
+  var sheet = current;
+  var wanted = String(body.tab || "").replace(/^\s+|\s+$/g, "");
+  if (wanted) {
+    var named = ss.getSheetByName(wanted);
+    if (named) {
+      // A leftover earlier-month subtraction must not land on this month,
+      // and must not rewrite last month either. Skip and tell the phone ok.
+      if (tabIsEarlier_(wanted, current) && deltaIsNegative_(body.delta)) {
+        rememberJob_(jobId);
+        return {
+          ok: true,
+          skipped: true,
+          reason: "earlier-month",
+          tab: current.getName()
+        };
+      }
+      sheet = named;
+    }
+  }
   var ensured = ensureMonthItem_(sheet, store, body);
   var row = ensured.row;
   if (!row) {
@@ -1140,6 +1223,7 @@ function applyCount_(body) {
   }
   var mapped = mapCountOntoRow_(sheet, row, body.section, body.delta || {});
   SpreadsheetApp.flush();
+  rememberJob_(jobId);
   return {
     ok: true,
     tab: sheet.getName(),

@@ -35,6 +35,36 @@ async function pad(page, keys) {
   }
 }
 
+async function keypadBox(page) {
+  return page.$eval(".pad", (el) => {
+    const rect = el.getBoundingClientRect();
+    return { top: rect.top, height: rect.height };
+  });
+}
+
+async function showKeypad(page) {
+  await page.waitForSelector(".pad");
+  await page.evaluate(() => {
+    const target = document.querySelector(".pad.ops") || document.querySelector(".pad");
+    target.scrollIntoView({ block: "end" });
+  });
+}
+
+async function tapPad(page, keys) {
+  for (const key of keys) {
+    await page.$eval(`[data-action="pad"][data-key="${key}"]`, (el) => el.click());
+  }
+}
+
+async function tapField(page, field) {
+  await page.$eval(`[data-action="field"][data-field="${field}"]`, (el) => el.click());
+}
+
+function assertKeypadStill(before, after, label) {
+  assert.equal(after.top, before.top, `${label}: keypad top moved from ${before.top} to ${after.top}`);
+  assert.equal(after.height, before.height, `${label}: keypad height changed from ${before.height} to ${after.height}`);
+}
+
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/usr/local/bin/google-chrome",
   headless: "new",
@@ -1047,6 +1077,106 @@ try {
   await see(sheetPage, "Dum Dum Pops is not on WPR - Dec 2026");
   assert.equal((await text(sheetPage)).includes("Saved to the sheet."), false);
   await sheetPage.screenshot({ path: `${outDir}/39-not-saved.png`, fullPage: true });
+
+  const keypadContext = await browser.createBrowserContext();
+  const keypadPage = await keypadContext.newPage();
+  keypadPage.on("pageerror", (err) => errors.push("keypad: " + String(err)));
+  await keypadPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await keypadPage.goto(base, { waitUntil: "networkidle0" });
+  await click(keypadPage, '[data-action="store"][data-store="WPR"]');
+  await click(keypadPage, '[data-action="section"][data-section="Front"]');
+  await keypadPage.type("#typed", "011206003210");
+  await click(keypadPage, '[data-action="lookup"]');
+  await click(keypadPage, '[data-action="kind-count"]');
+  await see(keypadPage, "How many pieces?");
+  await showKeypad(keypadPage);
+  const countStart = await keypadBox(keypadPage);
+  await tapPad(keypadPage, ["7"]);
+  assertKeypadStill(countStart, await keypadBox(keypadPage), "count after one digit");
+  await tapPad(keypadPage, ["5"]);
+  assertKeypadStill(countStart, await keypadBox(keypadPage), "count after two digits");
+  await tapPad(keypadPage, ["+"]);
+  assertKeypadStill(countStart, await keypadBox(keypadPage), "count after plus");
+  await tapPad(keypadPage, ["3"]);
+  assertKeypadStill(countStart, await keypadBox(keypadPage), "count after plus and another number");
+  await tapPad(keypadPage, ["del", "del", "del", "del"]);
+  assertKeypadStill(countStart, await keypadBox(keypadPage), "count after clearing back to empty");
+  await keypadPage.screenshot({ path: `${outDir}/40-count-keypad-stable.png` });
+
+  await click(keypadPage, '[data-action="back"]');
+  await click(keypadPage, '[data-action="kind-weight"]');
+  await see(keypadPage, "Enter the weight");
+  await showKeypad(keypadPage);
+  const weightStart = await keypadBox(keypadPage);
+  await tapPad(keypadPage, ["1", "2"]);
+  assertKeypadStill(weightStart, await keypadBox(keypadPage), "weight after lb digits");
+  await tapField(keypadPage, "oz");
+  assertKeypadStill(weightStart, await keypadBox(keypadPage), "weight after switching to oz");
+  await tapPad(keypadPage, ["3", ".", "5"]);
+  assertKeypadStill(weightStart, await keypadBox(keypadPage), "weight after oz digits");
+  await tapField(keypadPage, "lb");
+  assertKeypadStill(weightStart, await keypadBox(keypadPage), "weight after switching back to lb");
+  await tapPad(keypadPage, ["del", "del"]);
+  await tapField(keypadPage, "oz");
+  await tapPad(keypadPage, ["del", "del", "del"]);
+  assertKeypadStill(weightStart, await keypadBox(keypadPage), "weight after clearing back to empty");
+  await keypadPage.screenshot({ path: `${outDir}/41-weight-keypad-stable.png` });
+
+  await click(keypadPage, '[data-action="back"]');
+  await click(keypadPage, '[data-action="back"]');
+  await click(keypadPage, '[data-action="menu"]');
+  await click(keypadPage, '[data-action="change-section"]');
+  await click(keypadPage, '[data-action="section"][data-section="Back"]');
+  await keypadPage.type("#typed", "011206003210");
+  await click(keypadPage, '[data-action="lookup"]');
+  await click(keypadPage, '[data-action="kind-count"]');
+  await see(keypadPage, "Loose pieces");
+  await showKeypad(keypadPage);
+  const packStart = await keypadBox(keypadPage);
+  await tapPad(keypadPage, ["2"]);
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after cases digit");
+  await tapPad(keypadPage, ["+"]);
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after plus");
+  await tapPad(keypadPage, ["1"]);
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after plus and another number");
+  await tapField(keypadPage, "loose");
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after switching to loose");
+  await tapPad(keypadPage, ["4"]);
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after loose digit");
+  await tapField(keypadPage, "boxes");
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after switching to cases");
+  await tapPad(keypadPage, ["del", "del", "del"]);
+  await tapField(keypadPage, "loose");
+  await tapPad(keypadPage, ["del"]);
+  assertKeypadStill(packStart, await keypadBox(keypadPage), "pack count after clearing back to empty");
+  await keypadPage.screenshot({ path: `${outDir}/42-pack-keypad-stable.png` });
+
+  await click(keypadPage, '[data-action="edit-packs"]');
+  await tapField(keypadPage, "bagSize");
+  await tapPad(keypadPage, ["2", "5"]);
+  await click(keypadPage, '[data-action="edit-packs"]');
+  await see(keypadPage, "Inners");
+  await see(keypadPage, "Loose pieces");
+  await showKeypad(keypadPage);
+  const innerStart = await keypadBox(keypadPage);
+  await tapPad(keypadPage, ["2"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "inner count after digit");
+  await tapPad(keypadPage, ["+"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "inner count after plus");
+  await tapPad(keypadPage, ["1"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "inner count after plus and another number");
+  await tapField(keypadPage, "boxes");
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "after switching to cases");
+  await tapPad(keypadPage, ["1"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "case count after digit");
+  await tapField(keypadPage, "loose");
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "after switching to loose");
+  await tapPad(keypadPage, ["3"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "loose count after digit");
+  await tapField(keypadPage, "bags");
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "after switching back to inners");
+  await tapPad(keypadPage, ["del", "del", "del"]);
+  assertKeypadStill(innerStart, await keypadBox(keypadPage), "inner count after clearing back to empty");
 
   assert.deepEqual(errors, []);
   console.log("browser flow ok");

@@ -507,7 +507,9 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
-    assert.match(src, /var SCRIPT_VERSION = 3/);
+    assert.match(src, /var SCRIPT_VERSION = 4/);
+    assert.match(src, /Pieces per inner/);
+    assert.match(src, /Pieces per case/);
     assert.match(src, /Pieces per bag/);
     assert.match(src, /Pieces per box/);
     assert.match(src, /action === "saveQuickGroup"/);

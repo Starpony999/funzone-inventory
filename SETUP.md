@@ -153,9 +153,9 @@ The barcodes spreadsheet has a tab named **Bin Items**. Column A is a short name
 
 Paste `apps-script/Code.gs` and deploy a **New version** before staff use this. The phone cannot read the Bin Items tab until that version is published. The link and PIN stay the same.
 
-An item can have pieces in a bag, pieces in a box, both with different numbers, or neither. On the count screen, tap **Bags or boxes?** Leave a size blank if that item does not use it. Bags multiply by the bag size, boxes multiply by the box size, and the phone shows the total pieces. A product name that already says a size, such as `(36/box)`, still counts that way. So does an older **Pack Sizes** row that only has one size.
+An item can have pieces in an inner, pieces in a case, both with different numbers, or neither. On the count screen, tap **Inners or cases?** Leave a size blank if that item does not use it. Inners multiply by the inner size, cases multiply by the case size, and the phone shows the total pieces. A product name that already says a size, such as `(36/box)` or `(12/bag)`, still counts that way: bag means inner, and box means case. So does an older **Pack Sizes** row that only has one size.
 
-Those sizes are saved on a tab named **Pack Sizes** in the barcodes spreadsheet. The columns are Store, Item, Size, Unit, Pieces per bag, and Pieces per box. Size and Unit stay for older rows. The script adds the two new columns the first time a size is saved after you paste the new `Code.gs` and deploy it. The product name on the month tab is not changed. The script creates the tab the first time someone saves a pack size, if it is not there yet. **Don't save new items** keeps the choice on the phone and does not write the tab. Paste `Code.gs` and deploy a **New version** before both sizes need to be stored on the sheet. Until then, the phone still remembers them.
+Those sizes are saved on a tab named **Pack Sizes** in the barcodes spreadsheet. The columns are Store, Item, Size, Unit, Pieces per inner, and Pieces per case. Older headers Pieces per bag and Pieces per box are read the same way, and the numbers stay in those columns when the headers are renamed. Size and Unit stay for older rows. Unit values bag and box are read as inner and case. The product name on the month tab is not changed. The script creates the tab the first time someone saves a pack size, if it is not there yet. **Don't save new items** keeps the choice on the phone and does not write the tab. Paste `Code.gs` and deploy a **New version** before the sheet uses the inner and case names. Until then, the phone still remembers the sizes.
 
 ## Update the script before staff weigh a new item
 
@@ -185,7 +185,7 @@ Paste `apps-script/Code.gs` and deploy a **New version** before staff use these.
 
 **Pieces by weight.** The old “how many pieces equal 10 oz?” question is now two boxes: ounces (starts at 10, and can be a decimal) and number of pieces. Column D is still pieces divided by ounces.
 
-**Front counts.** Front is loose pieces only. Bins stay as they are, with Count instead. Back and Break Room still have boxes and bags.
+**Front counts.** Front is loose pieces only. Bins stay as they are, with Count instead. Back and Break Room still have inners and cases.
 
 **New month tabs.** A new month tab is inserted at the front of the workbook. The same columns are cleared as before: F, G, J, K, L, and U. Columns I and T, and every other column, stay.
 

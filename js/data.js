@@ -28,10 +28,10 @@ export const STORES = [
 
 export const SECTIONS = ["Front", "Back", "Break Room"];
 
-// The phone expects at least this Apps Script. Older deployments omit
-// bag and box columns on Pack Sizes, so both sizes stay on the phone
+// The phone expects at least this Apps Script. Older deployments still say
+// bag and box on Pack Sizes, so inner and case sizes stay on the phone
 // until Cassidy pastes Code.gs and deploys a new version.
-export const EXPECTED_SCRIPT_VERSION = 3;
+export const EXPECTED_SCRIPT_VERSION = 4;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -851,13 +851,25 @@ export function normalizeCode(raw, format) {
   return c;
 }
 
-export function parsePack(name) {
-  const m = String(name || "").match(/\((\d+)\s*(?:\/|in\s+(?:a\s+)?)\s*(box|bag|pack|case|tub|bucket)[a-z]*\)/i);
-  if (!m) return null;
-  return { size: Number(m[1]), word: m[2].toLowerCase() };
+// bag and box are the old words. The app shows inner and case.
+export function packWord(word) {
+  const text = String(word || "").trim().toLowerCase();
+  if (text === "bag" || text === "inner") return "inner";
+  if (text === "box" || text === "case") return "case";
+  return text;
 }
 
-// A blank, zero, or fraction is not a pack size. Pieces in a bag or box are whole numbers.
+export function isInnerWord(word) {
+  return packWord(word) === "inner";
+}
+
+export function parsePack(name) {
+  const m = String(name || "").match(/\((\d+)\s*(?:\/|in\s+(?:a\s+|an\s+)?)\s*(box|bag|pack|case|tub|bucket|inner)[a-z]*\)/i);
+  if (!m) return null;
+  return { size: Number(m[1]), word: packWord(m[2]) };
+}
+
+// A blank, zero, or fraction is not a pack size. Pieces in an inner or case are whole numbers.
 export function positivePack(value) {
   if (value == null || value === "") return null;
   const n = typeof value === "number" ? value : Number(value);
@@ -875,18 +887,18 @@ export function packRecord(value) {
     return box ? { bag: null, box, explicit: false } : null;
   }
   if (typeof value !== "object") return null;
-  const hasBag = Object.prototype.hasOwnProperty.call(value, "bag");
-  const hasBox = Object.prototype.hasOwnProperty.call(value, "box");
+  const hasBag = Object.prototype.hasOwnProperty.call(value, "bag") || Object.prototype.hasOwnProperty.call(value, "inner");
+  const hasBox = Object.prototype.hasOwnProperty.call(value, "box") || Object.prototype.hasOwnProperty.call(value, "case");
   if (hasBag || hasBox || value.explicit === true) {
     return {
-      bag: positivePack(value.bag),
-      box: positivePack(value.box),
+      bag: positivePack(value.bag != null && value.bag !== "" ? value.bag : value.inner),
+      box: positivePack(value.box != null && value.box !== "" ? value.box : value.case),
       explicit: value.explicit !== false,
     };
   }
   const size = positivePack(value.size);
   if (!size) return null;
-  if (value.unit === "bag") return { bag: size, box: null, explicit: false };
+  if (isInnerWord(value.unit)) return { bag: size, box: null, explicit: false };
   return { bag: null, box: size, explicit: false };
 }
 
@@ -897,12 +909,12 @@ export function resolvePacks(name, saved) {
   const named = parsePack(name);
   let bag = null;
   let box = null;
-  let word = "box";
+  let word = "case";
   if (named) {
-    if (named.word === "bag") bag = named.size;
+    if (named.word === "inner") bag = named.size;
     else {
       box = named.size;
-      word = named.word || "box";
+      word = named.word || "case";
     }
   }
   const record = packRecord(saved);
@@ -915,15 +927,15 @@ export function resolvePacks(name, saved) {
 
 export function packFromSheetRow(row) {
   if (!row || typeof row !== "object") return null;
-  const hasBag = Object.prototype.hasOwnProperty.call(row, "bag");
-  const hasBox = Object.prototype.hasOwnProperty.call(row, "box");
+  const hasBag = Object.prototype.hasOwnProperty.call(row, "bag") || Object.prototype.hasOwnProperty.call(row, "inner");
+  const hasBox = Object.prototype.hasOwnProperty.call(row, "box") || Object.prototype.hasOwnProperty.call(row, "case");
   if (hasBag || hasBox) {
-    let bag = positivePack(row.bag);
-    let box = positivePack(row.box);
+    let bag = positivePack(row.bag != null && row.bag !== "" ? row.bag : row.inner);
+    let box = positivePack(row.box != null && row.box !== "" ? row.box : row.case);
     if (bag == null && box == null) {
       const size = positivePack(row.size);
       if (size) {
-        if (row.unit === "bag") bag = size;
+        if (isInnerWord(row.unit)) bag = size;
         else box = size;
       }
     }
@@ -931,7 +943,7 @@ export function packFromSheetRow(row) {
   }
   const size = positivePack(row.size);
   if (!size) return null;
-  if (row.unit === "bag") return { bag: size, box: null, explicit: false, legacy: true };
+  if (isInnerWord(row.unit)) return { bag: size, box: null, explicit: false, legacy: true };
   return { bag: null, box: size, explicit: false, legacy: true };
 }
 
@@ -959,11 +971,11 @@ export function describePackCount(e) {
   const bits = [];
   if (e.bags && e.perBag) {
     const n = Number(e.bags);
-    bits.push(formatNumber(n) + " " + (n === 1 ? "bag" : "bags") + " × " + formatNumber(e.perBag));
+    bits.push(formatNumber(n) + " " + (n === 1 ? "inner" : "inners") + " × " + formatNumber(e.perBag));
   }
   if (e.boxes && e.perBox) {
     const n = Number(e.boxes);
-    const word = e.packWord || "box";
+    const word = packWord(e.packWord) || "case";
     bits.push(formatNumber(n) + " " + (n === 1 ? word : plural(word)) + " × " + formatNumber(e.perBox));
   }
   if (!bits.length) return "";
@@ -972,7 +984,10 @@ export function describePackCount(e) {
 }
 
 export function plural(word) {
-  return word === "box" ? "boxes" : word + "s";
+  const mapped = packWord(word) || "case";
+  if (mapped === "case") return "cases";
+  if (mapped === "inner") return "inners";
+  return mapped + "s";
 }
 
 export function binWord(q) {
@@ -1771,13 +1786,14 @@ function writePackRecord(store, name, record) {
   writeJSON(KEYS.packs, packs);
 }
 
-// Remember how many pieces are in one pack, and whether that pack is a box or a bag.
+// Remember how many pieces are in one pack. Inner and case are the names on screen.
+// The phone still stores the older bag and box keys so a saved size keeps loading.
 // Written to the Pack Sizes tab unless Testing mode is blocking new-item saves.
 export function savePackSize(store, itemName, size, unit) {
   const name = String(itemName || "").trim();
   const count = positivePack(size);
   if (!name || (store !== "WPR" && store !== "CPR") || !count) return null;
-  const word = unit === "bag" ? "bag" : "box";
+  const word = isInnerWord(unit) ? "bag" : "box";
   writePackRecord(store, name, {
     bag: word === "bag" ? count : null,
     box: word === "bag" ? null : count,
@@ -1797,7 +1813,7 @@ export function savePackSize(store, itemName, size, unit) {
   return { size: count, unit: word };
 }
 
-// Save pieces in a bag and pieces in a box. Either one may be blank.
+// Save pieces in an inner and pieces in a case. Either one may be blank.
 // A name-only size is left on the phone until Cassidy changes it.
 export function saveItemPacks(store, itemName, bag, box) {
   const name = String(itemName || "").trim();

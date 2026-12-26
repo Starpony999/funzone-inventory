@@ -66,7 +66,7 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 
 // Bump this when the app needs a new paste-and-deploy. The phone compares it
 // with EXPECTED_SCRIPT_VERSION in js/data.js.
-var SCRIPT_VERSION = 3;
+var SCRIPT_VERSION = 4;
 
 function doGet(e) {
   var params = (e && e.parameter) || {};
@@ -547,8 +547,10 @@ function saveMeasure_(body, col) {
 }
 
 // Pack sizes live on a Pack Sizes tab in the barcodes spreadsheet.
-// Store, Item, Size, and Unit are the original single size (a box or a bag).
-// Pieces per bag (column E) and Pieces per box (column F) hold both sizes.
+// Store, Item, Size, and Unit are the original single size.
+// Inner used to be called bag, and case used to be called box.
+// Pieces per inner and Pieces per case hold both sizes. The old headers
+// Pieces per bag and Pieces per box are read the same way, then renamed.
 // A row that only has Size and Unit still counts as that one size.
 // A missing tab is created on the first save. Reading a missing tab returns
 // nothing and does not fail.
@@ -559,24 +561,77 @@ function packWhole_(value) {
   return n;
 }
 
+function isInnerUnit_(unit) {
+  var text = String(unit || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+  return text === "bag" || text === "inner";
+}
+
+function packHeaderKind_(text) {
+  var header = String(text || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+  if (!header) return "";
+  if (header.indexOf("inner") !== -1 || header.indexOf("bag") !== -1) return "inner";
+  if (header.indexOf("case") !== -1 || header.indexOf("box") !== -1) return "case";
+  return "";
+}
+
+function packSizeColumns_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 6);
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var innerCol = 0;
+  var caseCol = 0;
+  for (var c = 4; c < headers.length; c++) {
+    var kind = packHeaderKind_(headers[c]);
+    if (kind === "inner" && !innerCol) innerCol = c + 1;
+    if (kind === "case" && !caseCol) caseCol = c + 1;
+  }
+  if (!innerCol) innerCol = 5;
+  if (!caseCol) caseCol = 6;
+  if (innerCol === caseCol) caseCol = innerCol === 6 ? 5 : 6;
+  return { innerCol: innerCol, caseCol: caseCol };
+}
+
+function migratePackLabels_(sheet) {
+  var cols = packSizeColumns_(sheet);
+  if (String(sheet.getRange(1, cols.innerCol).getValue() || "") !== "Pieces per inner") {
+    sheet.getRange(1, cols.innerCol).setValue("Pieces per inner");
+  }
+  if (String(sheet.getRange(1, cols.caseCol).getValue() || "") !== "Pieces per case") {
+    sheet.getRange(1, cols.caseCol).setValue("Pieces per case");
+  }
+  var last = sheet.getLastRow();
+  if (last >= 2) {
+    var units = sheet.getRange(2, 4, last - 1, 1).getValues();
+    var changed = false;
+    for (var i = 0; i < units.length; i++) {
+      var raw = String(units[i][0] || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+      if (raw === "bag") {
+        units[i][0] = "inner";
+        changed = true;
+      } else if (raw === "box") {
+        units[i][0] = "case";
+        changed = true;
+      }
+    }
+    if (changed) sheet.getRange(2, 4, last - 1, 1).setValues(units);
+  }
+  return cols;
+}
+
 function ensurePackSheet_(ss) {
   var sheet = ss.getSheetByName("Pack Sizes");
   if (!sheet) {
     sheet = ss.insertSheet("Pack Sizes");
     sheet.getRange(1, 1, 1, 6).setValues([[
-      "Store", "Item", "Size", "Unit", "Pieces per bag", "Pieces per box"
+      "Store", "Item", "Size", "Unit", "Pieces per inner", "Pieces per case"
     ]]);
     sheet.setFrozenRows(1);
     return sheet;
   }
-  var bagHeader = String(sheet.getRange(1, 5).getValue() || "").replace(/^\s+|\s+$/g, "");
-  var boxHeader = String(sheet.getRange(1, 6).getValue() || "").replace(/^\s+|\s+$/g, "");
-  if (!bagHeader) sheet.getRange(1, 5).setValue("Pieces per bag");
-  if (!boxHeader) sheet.getRange(1, 6).setValue("Pieces per box");
   var width = sheet.getLastColumn();
   if (width < 4) {
     sheet.getRange(1, 1, 1, 4).setValues([["Store", "Item", "Size", "Unit"]]);
   }
+  migratePackLabels_(sheet);
   return sheet;
 }
 
@@ -589,20 +644,26 @@ function readPackSizes_() {
   }
   var sheet = ss.getSheetByName("Pack Sizes");
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var width = Math.min(Math.max(sheet.getLastColumn(), 4), 6);
+  var cols;
+  try {
+    cols = migratePackLabels_(sheet);
+  } catch (err) {
+    cols = packSizeColumns_(sheet);
+  }
+  var width = Math.max(sheet.getLastColumn(), cols.innerCol, cols.caseCol, 4);
   var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   var rows = [];
   for (var i = 0; i < values.length; i++) {
     var store = String(values[i][0] || "").replace(/^\s+|\s+$/g, "").toUpperCase();
     var item = String(values[i][1] || "").replace(/^\s+|\s+$/g, "");
     if ((store !== "WPR" && store !== "CPR") || !item) continue;
-    var bag = width >= 5 ? packWhole_(values[i][4]) : null;
-    var box = width >= 6 ? packWhole_(values[i][5]) : null;
+    var bag = packWhole_(values[i][cols.innerCol - 1]);
+    var box = packWhole_(values[i][cols.caseCol - 1]);
     var size = packWhole_(values[i][2]);
-    var unit = String(values[i][3] || "").replace(/^\s+|\s+$/g, "").toLowerCase() === "bag" ? "bag" : "box";
-    // Columns E and F are the new pair. A row that never filled them still
-    // has the old single Size and Unit, and the phone may already know the
-    // other size. Leave bag and box off the reply so that other size stays.
+    var unit = isInnerUnit_(values[i][3]) ? "inner" : "case";
+    // The inner and case columns are the pair. A row that never filled them
+    // still has the old single Size and Unit, and the phone may already know
+    // the other size. Leave those keys off the reply so that other size stays.
     if (bag == null && box == null) {
       if (!size) continue;
       rows.push({ store: store, item: item, size: size, unit: unit });
@@ -612,9 +673,11 @@ function readPackSizes_() {
       store: store,
       item: item,
       size: box || bag,
-      unit: box ? "box" : "bag",
+      unit: box ? "case" : "inner",
       bag: bag,
-      box: box
+      box: box,
+      inner: bag,
+      case: box
     });
   }
   return rows;
@@ -637,26 +700,29 @@ function savePackSize_(body) {
   var store = body.store === "CPR" ? "CPR" : body.store === "WPR" ? "WPR" : "";
   var name = String(body.item || "").replace(/^\s+|\s+$/g, "");
   if (!store || !name) {
-    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
   }
   var ss = SpreadsheetApp.openById(BARCODES_ID);
   var sheet = ensurePackSheet_(ss);
+  var cols = packSizeColumns_(sheet);
   var found = findPackRow_(sheet, store, name);
   if (body.clear) {
     if (!found) return { ok: true, cleared: true, tab: "Pack Sizes" };
-    sheet.getRange(found, 3, 1, 4).setValues([["", "", "", ""]]);
+    sheet.getRange(found, 3, 1, 2).setValues([["", ""]]);
+    sheet.getRange(found, cols.innerCol).setValue("");
+    sheet.getRange(found, cols.caseCol).setValue("");
     return { ok: true, cleared: true, row: found, tab: "Pack Sizes" };
   }
-  var sentBag = body.bag != null;
-  var sentBox = body.box != null;
-  var bag = sentBag ? packWhole_(body.bag) : null;
-  var box = sentBox ? packWhole_(body.box) : null;
+  var sentBag = body.bag != null || body.inner != null;
+  var sentBox = body.box != null || body.case != null;
+  var bag = sentBag ? packWhole_(body.inner != null && body.inner !== "" ? body.inner : body.bag) : null;
+  var box = sentBox ? packWhole_(body.case != null && body.case !== "" ? body.case : body.box) : null;
   if (!sentBag && !sentBox) {
     var legacy = packWhole_(body.size);
     if (!legacy) {
-      return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
+      return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
     }
-    if (String(body.unit || "").toLowerCase() === "bag") {
+    if (isInnerUnit_(body.unit)) {
       bag = legacy;
       sentBag = true;
     } else {
@@ -664,20 +730,22 @@ function savePackSize_(body) {
       sentBox = true;
     }
   }
-  var existingBag = found ? sheet.getRange(found, 5).getValue() : "";
-  var existingBox = found ? sheet.getRange(found, 6).getValue() : "";
+  var existingBag = found ? sheet.getRange(found, cols.innerCol).getValue() : "";
+  var existingBox = found ? sheet.getRange(found, cols.caseCol).getValue() : "";
   var writeBag = sentBag ? (bag || "") : existingBag;
   var writeBox = sentBox ? (box || "") : existingBox;
   var bagN = packWhole_(writeBag);
   var boxN = packWhole_(writeBox);
   if (!bagN && !boxN) {
-    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one bag or box." };
+    return { ok: false, error: "bad-pack", message: "Enter how many pieces are in one inner or case." };
   }
   var size = boxN || bagN;
-  var unit = boxN ? "box" : "bag";
+  var unit = boxN ? "case" : "inner";
   var dest = found || Math.max(sheet.getLastRow(), 1) + 1;
-  sheet.getRange(dest, 1, 1, 6).setValues([[store, name, size, unit, bagN || "", boxN || ""]]);
-  return { ok: true, row: dest, tab: "Pack Sizes", bag: bagN, box: boxN };
+  sheet.getRange(dest, 1, 1, 4).setValues([[store, name, size, unit]]);
+  sheet.getRange(dest, cols.innerCol).setValue(bagN || "");
+  sheet.getRange(dest, cols.caseCol).setValue(boxN || "");
+  return { ok: true, row: dest, tab: "Pack Sizes", bag: bagN, box: boxN, inner: bagN, case: boxN };
 }
 
 function barcodesBook_() {

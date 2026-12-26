@@ -392,9 +392,11 @@ describe("normalization", { concurrency: false }, () => {
 
 describe("counting math", { concurrency: false }, () => {
   test("pack size comes from the item name", () => {
-    assert.deepEqual(parsePack("Giant Smarties (36/box)"), { size: 36, word: "box" });
-    assert.deepEqual(parsePack("Princess Tiara 5in Asmt (12 in bag)"), { size: 12, word: "bag" });
-    assert.deepEqual(parsePack("Tootsie Roll Midgees (360/bag)"), { size: 360, word: "bag" });
+    assert.deepEqual(parsePack("Giant Smarties (36/box)"), { size: 36, word: "case" });
+    assert.deepEqual(parsePack("Princess Tiara 5in Asmt (12 in bag)"), { size: 12, word: "inner" });
+    assert.deepEqual(parsePack("Tootsie Roll Midgees (360/bag)"), { size: 360, word: "inner" });
+    assert.deepEqual(parsePack("Prize rings (24/case)"), { size: 24, word: "case" });
+    assert.deepEqual(parsePack("Prize rings (12 in an inner)"), { size: 12, word: "inner" });
     assert.equal(parsePack("Dum Dum Pops"), null);
     assert.equal(parsePack("Karaoke w Mic Bluetooth Speaker (wireless karaoke)"), null);
   });
@@ -413,31 +415,33 @@ describe("counting math", { concurrency: false }, () => {
   });
 
   test("a name or an old sheet row still has one pack size", () => {
-    assert.deepEqual(resolvePacks("Giant Smarties (36/box)", null), { bag: null, box: 36, word: "box" });
-    assert.deepEqual(resolvePacks("Tootsie Roll Midgees (360/bag)", null), { bag: 360, box: null, word: "box" });
-    assert.deepEqual(resolvePacks("Dum Dum Pops", { size: 48, unit: "bag" }), { bag: 48, box: null, word: "box" });
+    assert.deepEqual(resolvePacks("Giant Smarties (36/box)", null), { bag: null, box: 36, word: "case" });
+    assert.deepEqual(resolvePacks("Tootsie Roll Midgees (360/bag)", null), { bag: 360, box: null, word: "case" });
+    assert.deepEqual(resolvePacks("Dum Dum Pops", { size: 48, unit: "bag" }), { bag: 48, box: null, word: "case" });
+    assert.deepEqual(resolvePacks("Dum Dum Pops", { size: 48, unit: "inner" }), { bag: 48, box: null, word: "case" });
+    assert.deepEqual(resolvePacks("Dum Dum Pops", { inner: 10, case: 24, explicit: true }), { bag: 10, box: 24, word: "case" });
     assert.deepEqual(
       resolvePacks("Giant Smarties (36/box)", { size: 12, unit: "bag" }),
-      { bag: 12, box: 36, word: "box" },
+      { bag: 12, box: 36, word: "case" },
     );
   });
 
   test("bag and box sizes on one item stay separate", () => {
     assert.deepEqual(
       resolvePacks("Giant Smarties (36/box)", { bag: 10, box: 24, explicit: true }),
-      { bag: 10, box: 24, word: "box" },
+      { bag: 10, box: 24, word: "case" },
     );
     assert.deepEqual(
       resolvePacks("Giant Smarties (36/box)", { bag: null, box: null, explicit: true }),
-      { bag: null, box: null, word: "box" },
+      { bag: null, box: null, word: "case" },
     );
     assert.equal(
       describePackCount({ bags: 2, perBag: 10, boxes: 1, perBox: 24, loose: 3, packWord: "box" }),
-      "2 bags × 10 + 1 box × 24 + 3 loose",
+      "2 inners × 10 + 1 case × 24 + 3 loose",
     );
     assert.equal(
       describeEntry({ kind: "count", boxes: 2, perBox: 36, loose: 3, packWord: "box" }),
-      "2 boxes × 36 + 3 loose",
+      "2 cases × 36 + 3 loose",
     );
   });
 
@@ -463,7 +467,7 @@ describe("counting math", { concurrency: false }, () => {
   test("entry text describes the way it was counted", () => {
     assert.equal(
       describeEntry({ kind: "count", boxes: 2, perBox: 36, loose: 3, packWord: "box" }),
-      "2 boxes × 36 + 3 loose",
+      "2 cases × 36 + 3 loose",
     );
     assert.match(describeEntry({ kind: "bin", q1: 2, q2: 4, fullBin: 100 }), /Half \+ Full/);
     assert.match(describeEntry({ kind: "weight", lb: 0, oz: 4, perOz: null }), /no per-oz/);

@@ -21,6 +21,8 @@ import {
   resetLocalData,
   saveBarcode,
   saveCount,
+  getItemPacks,
+  saveItemPacks,
   savePackSize,
   savePiecesPer10,
   searchCatalog,
@@ -689,6 +691,81 @@ describe("testing mode", { concurrency: false }, () => {
   });
 });
 
+describe("shared inner and case sizes", { concurrency: false }, () => {
+  test("barcode inner and case apply to both store names", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: payload.store === "CPR" ? "CPR - Dec 2026" : "WPR - Dec 2026",
+          items: payload.store === "CPR"
+            ? [{ name: "Silly Face Coil Spring", tickets: 30 }]
+            : [{ name: "Silly face coil springs", tickets: 30 }],
+          barcodes: [{
+            code: "097138813374",
+            WPR: "Silly face coil springs",
+            CPR: "Silly Face Coil Spring",
+            inner: 50,
+            case: 100,
+          }],
+          packSizes: [{ store: "WPR", item: "Silly face coil springs", size: 12, unit: "inner" }],
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    assert.deepEqual(getItemPacks("WPR", "Silly face coil springs"), { bag: 50, box: 100, explicit: true });
+    assert.deepEqual(getItemPacks("CPR", "Silly Face Coil Spring"), { bag: 50, box: 100, explicit: true });
+  });
+
+  test("pack sizes fall back across stores when the barcode row has no sizes", async () => {
+    setSheetClient(async (payload) => {
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "CPR - Dec 2026",
+          items: [{ name: "Oh So Jelle Pets", tickets: 10 }],
+          barcodes: [{
+            code: "075656049338",
+            WPR: "Oh So Jelle Taba Pets (Jellee)",
+            CPR: "Oh So Jelle Pets",
+          }],
+          packSizes: [{ store: "WPR", item: "Oh So Jelle Taba Pets (Jellee)", inner: 12, case: 24, bag: 12, box: 24 }],
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("CPR");
+    assert.deepEqual(getItemPacks("CPR", "Oh So Jelle Pets"), { bag: 12, box: 24, explicit: true });
+  });
+
+  test("saving a pack size at one store is sent with the barcode and seen at the other store", async () => {
+    const calls = [];
+    setSheetClient(async (payload) => {
+      calls.push(payload);
+      if (payload.action === "getCatalog") {
+        return {
+          ok: true,
+          tab: "WPR - Dec 2026",
+          items: [{ name: "Dum Dum Pops", tickets: 20 }],
+          barcodes: [{ code: "041116023459", WPR: "Dum Dum Pops", CPR: "Dum Dum Pops" }],
+          packSizes: [],
+        };
+      }
+      return { ok: true };
+    });
+    await refreshStore("WPR");
+    saveItemPacks("WPR", "Dum Dum Pops", 30, 300);
+    await whenSheetIdle();
+    const sent = calls.filter((call) => call.action === "savePackSize");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].inner, 30);
+    assert.equal(sent[0].case, 300);
+    assert.equal(sent[0].code, "041116023459");
+    assert.deepEqual(getItemPacks("CPR", "Dum Dum Pops"), { bag: 30, box: 300, explicit: true });
+  });
+});
+
 describe("hand-typed count formulas", () => {
   const hand = ["=72*2-12", "=6*12-1", "=(7*4+7+36)*12", "=100+1200", "= 72 * 2 - 12", "=1.5*2"];
   const kept = ["=J2", "=K2+1", "=SUM(J2:L2)", "=ROUND(T2*(U2/4),0)", "=$K$2", "=(F2*16)+G2"];
@@ -768,7 +845,7 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
-    assert.match(src, /var SCRIPT_VERSION = 8/);
+    assert.match(src, /var SCRIPT_VERSION = 9/);
     assert.match(src, /function ensureMonthItem_/);
     assert.match(src, /WPR Guru Tickets|WPRTickets/);
     assert.match(src, /ensureMonthItem_\(sheet, store, body\)/);
@@ -780,6 +857,9 @@ describe("bin item sheet", () => {
     assert.match(src, /body.perOz/);
     assert.match(src, /Pieces per inner/);
     assert.match(src, /Pieces per case/);
+    assert.match(src, /function ensureBarcodePackColumns_/);
+    assert.match(src, /function syncBarcodePacksFromPackSizes_/);
+    assert.match(src, /tab: "Barcodes"/);
     assert.match(src, /Pieces per bag/);
     assert.match(src, /Pieces per box/);
     assert.match(src, /action === "saveQuickGroup"/);

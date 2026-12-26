@@ -654,6 +654,26 @@ describe("local session", { concurrency: false }, () => {
     assert.equal(lookupBarcode("55555550", "CPR").item.name, "flarp Noise Putty");
     assert.deepEqual(getItemPacks("WPR", "flarp Noise Putty"), { bag: 12, box: 48, explicit: true });
   });
+
+  test("inner and case sizes are shared across stores and barcode names", () => {
+    resetLocalData();
+    saveItemPacks("WPR", "Silly face coil springs", 50, null);
+    assert.deepEqual(getItemPacks("CPR", "Silly face coil springs"), { bag: 50, box: null, explicit: true });
+    localStorage.setItem("fz-sheet-barcodes", JSON.stringify({
+      rows: [{
+        code: "097138813374",
+        WPR: "Silly face coil springs",
+        CPR: "Silly Face Coil Spring",
+        inner: 50,
+        case: null,
+      }],
+      fetchedAt: Date.now(),
+    }));
+    reloadLocalData();
+    assert.deepEqual(getItemPacks("CPR", "Silly Face Coil Spring"), { bag: 50, box: null, explicit: true });
+    saveItemPacks("CPR", "Silly Face Coil Spring", 50, 100);
+    assert.deepEqual(getItemPacks("WPR", "Silly face coil springs"), { bag: 50, box: 100, explicit: true });
+  });
 });
 
 describe("count math, containers, and barcode undo", () => {

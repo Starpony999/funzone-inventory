@@ -110,12 +110,10 @@ You can instead paste the web app URL into `js/config.js` and publish the site a
 ## 5. Try Testing mode before a real count
 
 1. Open the **☰** menu.
-2. Under **Testing mode**, turn on **Don't save counts**, **Don't save barcodes**, and **Don't save new items**.
+2. Turn on **Testing mode**.
 3. A **Testing** badge appears at the top. Leave it on while you practice.
-4. Count something. It shows in the list on the phone and is not written to the sheet.
-5. Turn the three switches off when you want real counts to save.
-
-Each switch is separate. You can block new products and still save counts.
+4. Count something, match a barcode, or add a new product. It shows on the phone and is not written to the sheet.
+5. Turn **Testing mode** off when you want real counts to save.
 
 ## Update the script so a new month starts blank
 
@@ -157,7 +155,7 @@ Paste `apps-script/Code.gs` and deploy a **New version** before staff use this. 
 
 An item can have pieces in an inner, pieces in a case, both with different numbers, or neither. On the count screen, tap **Inners or cases?** Leave a size blank if that item does not use it. Inners multiply by the inner size, cases multiply by the case size, and the phone shows the total pieces. A product name that already says a size, such as `(36/box)` or `(12/bag)`, still counts that way: bag means inner, and box means case. So does an older **Pack Sizes** row that only has one size.
 
-Those sizes are saved on a tab named **Pack Sizes** in the barcodes spreadsheet. The columns are Store, Item, Size, Unit, Pieces per inner, and Pieces per case. Older headers Pieces per bag and Pieces per box are read the same way, and the numbers stay in those columns when the headers are renamed. Size and Unit stay for older rows. Unit values bag and box are read as inner and case. The product name on the month tab is not changed. The script creates the tab the first time someone saves a pack size, if it is not there yet. **Don't save new items** keeps the choice on the phone and does not write the tab. Paste `Code.gs` and deploy a **New version** before the sheet uses the inner and case names. Until then, the phone still remembers the sizes.
+Those sizes are saved on a tab named **Pack Sizes** in the barcodes spreadsheet. The columns are Store, Item, Size, Unit, Pieces per inner, and Pieces per case. Older headers Pieces per bag and Pieces per box are read the same way, and the numbers stay in those columns when the headers are renamed. Size and Unit stay for older rows. Unit values bag and box are read as inner and case. The product name on the month tab is not changed. The script creates the tab the first time someone saves a pack size, if it is not there yet. **Testing mode** keeps the choice on the phone and does not write the tab. Paste `Code.gs` and deploy a **New version** before the sheet uses the inner and case names. Until then, the phone still remembers the sizes.
 
 ## Update the script before staff weigh a new item
 
@@ -236,7 +234,7 @@ This is the behavior to confirm. The app does not type over a formula that names
 
 - **Pieces** are added to the section column. Front is column J, Back is column K, Break Room is column L. A second count of the same item adds to the number already there. Column I ("How many in front") is not used. On the 2026 sheets, front counts are already in J, and the total formula still includes whatever is in I.
 - **Weight** always goes in columns F and G (pounds and ounces), even if you weighed some in Front and some in Back. The sheet only has one weight pair per product. The app adds the ounces together, then splits them back into pounds and ounces. It does not also put those pieces in J, K, or L, because column H already turns the weight into pieces and that would count them twice.
-- **Pieces per ounce** (column D): if it is blank, the phone asks how many pieces equal 10 ounces, divides by 10, and uses that for the count. On the sheet, if at least half of the filled D cells on that tab are formulas, it writes `=that number/10`. If most of them are plain numbers, it writes the result of the division. It does not replace a D cell that already has a formula. With **Don't save new items** turned on, the phone still uses the number for this count and does not write column D.
+- **Pieces per ounce** (column D): if it is blank, the phone asks how many pieces equal 10 ounces, divides by 10, and uses that for the count. On the sheet, if at least half of the filled D cells on that tab are formulas, it writes `=that number/10`. If most of them are plain numbers, it writes the result of the division. It does not replace a D cell that already has a formula. With **Testing mode** turned on, the phone still uses the number for this count and does not write column D.
 - **Bins** go in column U as quarters. Quarter is 1, Half is 2, 3-Quarters is 3, Full is 4. At Cottleville the second bin is added on, which matches the sheet: two full bins is 8, and a full bin plus a 3-quarter bin is 7. Column M recalculates the piece estimate. Wentzville only asks about one bin.
 - **Yes, add it** adds that count on the sheet. **Replace the earlier one** only fixes counts from this same session on this phone: the sheet changes by the difference. Counts from an earlier day, or from another phone, stay on the sheet.
 - **Undo** takes back the amount this phone just sent for that line, unless Testing mode is blocking count saves.
@@ -245,6 +243,6 @@ This is the behavior to confirm. The app does not type over a formula that names
 - **A new month tab** keeps names, ticket values, pieces per ounce, position codes, full-bin counts, total formulas, and every column except the count inputs. On the new tab only, F, G, J, K, L, and U are cleared from row 2 through the last row. Plain numbers are cleared. So is hand math whose formula, after the `=`, is only digits, spaces, decimal points, and `+ - * / ( )`, such as `=72*2-12` or `=(7*4+7+36)*12`. A formula that contains a letter, because it names a cell or a function, is left as it is. Column I, the checkbox, and "Count is off by" are not cleared. The previous month's tab is not changed. A tab that already exists (including an October tab created before this fix) is not cleared again.
 - **Column D** is used the same way the sheet's own weight formula uses it: pieces per ounce. The column header says it can also mean per box. Weight counts follow the formula.
 - **Barcodes** stay as text so a leading zero is not dropped. Teaching the app a barcode fills in that store's name on the existing row, or adds a row if the barcode is new. The other store's name is left as it is.
-- Counts made while **Don't save counts** is on are not sent later, even if you turn the switch off. They stay in the on-screen list only. Editing that line after the switch is off will send the edited amount.
+- Counts made while **Testing mode** is on are not sent later, even if you turn the switch off. They stay in the on-screen list only. Editing that line after the switch is off will send the edited amount.
 
 If a count cell's formula names another cell or uses a function, the app leaves it alone and says so on the phone. Hand math in that cell is replaced by the new count.

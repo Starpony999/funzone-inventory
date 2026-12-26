@@ -251,6 +251,10 @@ button:disabled { cursor: not-allowed; }
 }
 .switch[aria-checked="true"] .switch-ui { background: var(--primary); }
 .switch[aria-checked="true"] .switch-ui::after { left: 21px; }
+.menu-help, .sidebar .menu-help {
+  margin: 0 10px 8px;
+  line-height: 1.35;
+}
 .field-label {
   display: block;
   font-size: 13px;

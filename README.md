@@ -14,7 +14,7 @@ Once the web app link and PIN are saved on the phone (menu → Sheet connection)
 
 Cassidy's setup steps are in [SETUP.md](SETUP.md). The script she pastes is `apps-script/Code.gs`. Which cells a count changes is decided in `mapCountOntoRow` in `js/sheetmap.js`.
 
-The menu has a Testing mode. "Don't save counts", "Don't save barcodes", and "Don't save new items" each block only that write. The session list on the phone still updates. A Testing badge stays in the header while any switch is on.
+The menu has one Testing mode switch. When it is on, counts, barcodes, and new items stay on the phone and are not written to the Google Sheet. The session list on the phone still updates. A Testing badge stays in the header while the switch is on.
 
 ## Data layer
 

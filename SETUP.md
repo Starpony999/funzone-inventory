@@ -135,6 +135,8 @@ Copying September into October was keeping September's counts. On Cottleville, B
 
 The web app link and the PIN stay the same. Phones do not need a new link.
 
+Version 8 of the script also ignores a leftover count from an earlier month when the phone would otherwise subtract it from this month, and it ignores a repeated save of the same count. Paste and deploy a **New version** the same way as above. Until that version is live, the phone still keeps leftover earlier-month lines from changing this month.
+
 This does not edit a tab that is already there, and it does not edit September. `CPR - Oct 2026` was already created with September's counts still in it. Wentzville's October tab needs the same check if it was created the same way.
 
 If that October tab does not have real October counts yet:

@@ -15,6 +15,7 @@ import {
   recordedCount,
   formatTickets,
   getCounts,
+  isCurrentMonthEntry,
   catalogInfo,
   catalogNeedsRefresh,
   getBarcodeLinks,
@@ -275,6 +276,7 @@ function countsIn(section) {
     entry.store === state.store
     && entry.section === section
     && entry.item === state.item.name
+    && isCurrentMonthEntry(entry, state.store)
   ));
 }
 
@@ -963,6 +965,7 @@ function countsInSection(name) {
     entry.store === state.store
     && entry.section === state.section
     && entry.item === name
+    && isCurrentMonthEntry(entry, state.store)
   ));
 }
 

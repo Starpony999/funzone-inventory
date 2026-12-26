@@ -19,7 +19,7 @@
  */
 
 import { SCRIPT_URL } from "./config.js";
-import { countSheetDelta, entryAmount, splitOunces } from "./sheetmap.js";
+import { countSheetDelta, entryAmount, monthTabName, parseMonthTab, splitOunces } from "./sheetmap.js";
 
 const DEFAULT_LOCATIONS = [
   { key: "front", column: "J", name: "Front" },
@@ -50,7 +50,9 @@ export const SECTIONS = ["Front", "Back", "Break Room"];
 // The phone expects at least this Apps Script. Version 6 returns each item's
 // current Front, Back, Break Room, and Total counts from the month tab.
 // Version 7 adds a missing item to the current month tab when a count is saved.
-export const EXPECTED_SCRIPT_VERSION = 7;
+// Version 8 writes to the named month tab, skips a negative leftover from an
+// earlier month, and ignores a repeated applyCount jobId.
+export const EXPECTED_SCRIPT_VERSION = 8;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
@@ -606,6 +608,7 @@ function publicPayload(action, body) {
     if (key === "action" || key === "id" || key === "entryId" || key === "undo" || key === "linkId") continue;
     payload[key] = value;
   }
+  if (action === "applyCount" && body && body.id && !payload.jobId) payload.jobId = body.id;
   return payload;
 }
 
@@ -869,6 +872,7 @@ function enqueue(job) {
       return;
     }
   }
+  if (record.action === "applyCount") record.jobId = record.id;
   box.push(record);
   writeOutbox(box);
   schedulePump();
@@ -952,6 +956,7 @@ function applyCatalog(store, payload) {
   mem.catalog = catalog;
   writeJSON(KEYS.catalog, catalog);
   overlayPendingCounts(store);
+  dropPriorMonthEntries();
 }
 
 function applyBarcodes(rows) {
@@ -2057,18 +2062,74 @@ function cleanEntry(e) {
   if (e.sheetApplied) out.sheetApplied = { ...e.sheetApplied };
   if (e.sheetSync) out.sheetSync = e.sheetSync;
   if (e.sheetError) out.sheetError = e.sheetError;
+  if (e.month) out.month = String(e.month);
+  if (e.tab) out.tab = String(e.tab);
   return out;
+}
+
+function monthKey(year, month) {
+  return String(year) + "-" + String(month).padStart(2, "0");
+}
+
+// Current month for a store. Prefer the loaded catalog tab when it is this
+// calendar month, so the saved name matches the sheet. A stale earlier tab
+// does not keep last month as current.
+export function activeMonth(store, now = new Date()) {
+  const year = now.getFullYear();
+  const monthNum = now.getMonth() + 1;
+  const calendarTab = (store === "WPR" || store === "CPR") ? monthTabName(store, now) : "";
+  const loaded = store ? catalogInfo(store).tab : "";
+  const parsed = parseMonthTab(loaded);
+  if (parsed && parsed.store === store && parsed.year === year && parsed.month === monthNum) {
+    return { month: monthKey(year, monthNum), tab: parsed.name, year, monthNum };
+  }
+  return { month: monthKey(year, monthNum), tab: calendarTab, year, monthNum };
+}
+
+// Untagged legacy entries, and entries from another month, are not current.
+export function isCurrentMonthEntry(entry, store) {
+  if (!entry || typeof entry !== "object") return false;
+  const wanted = store || entry.store;
+  if (wanted && entry.store && entry.store !== wanted) return false;
+  const active = activeMonth(wanted || entry.store);
+  const month = String(entry.month || "").trim();
+  if (month) return month === active.month;
+  const tab = String(entry.tab || "").trim();
+  if (!tab) return false;
+  const parsed = parseMonthTab(tab);
+  if (!parsed) return false;
+  if (wanted && parsed.store !== wanted) return false;
+  return parsed.year === active.year && parsed.month === active.monthNum;
+}
+
+function stampMonth(entry) {
+  const active = activeMonth(entry.store);
+  entry.month = active.month;
+  entry.tab = active.tab;
+  return entry;
+}
+
+// Drop leftover earlier-month lines from this phone. Does not write the sheet.
+export function dropPriorMonthEntries() {
+  const session = readSession();
+  const kept = (session.entries || []).filter((entry) => isCurrentMonthEntry(entry, entry.store));
+  if (kept.length === (session.entries || []).length) return false;
+  session.entries = kept;
+  writeJSON(KEYS.session, session);
+  return true;
 }
 
 function baselineFor(entry, replaceIds) {
   const session = readSession();
   if (entry.id != null) {
     const existing = session.entries.find((item) => item.id === entry.id);
-    return amountOf(existing?.sheetApplied);
+    if (!existing || !isCurrentMonthEntry(existing, existing.store)) return { ...ZERO_AMOUNT };
+    return amountOf(existing.sheetApplied);
   }
   const drop = new Set(replaceIds || []);
   return (session.entries || []).reduce((sum, item) => {
     if (!drop.has(item.id)) return sum;
+    if (!isCurrentMonthEntry(item, item.store)) return sum;
     const applied = amountOf(item.sheetApplied);
     return {
       pieces: sum.pieces + applied.pieces,
@@ -2094,11 +2155,13 @@ function queueCount(stored, delta) {
     kind: stored.kind,
     entryId: stored.id,
     tickets: stored.tickets,
+    tab: stored.tab || activeMonth(stored.store).tab,
     delta,
   });
 }
 
 export function getCounts() {
+  dropPriorMonthEntries();
   return readSession().entries.map((entry) => ({ ...entry }));
 }
 
@@ -2114,7 +2177,7 @@ export function saveCount(entry, replaceIds = []) {
     savedId = entry.id;
     session.entries = session.entries.map((existing) => {
       if (existing.id !== entry.id) return existing;
-      stored = cleanEntry({
+      stored = stampMonth(cleanEntry({
         ...entry,
         id: existing.id,
         store: existing.store,
@@ -2123,12 +2186,12 @@ export function saveCount(entry, replaceIds = []) {
         tickets: existing.tickets,
         fullBin: existing.fullBin,
         perOz: existing.perOz,
-      });
+      }));
       return stored;
     });
   } else {
     const drop = new Set(replaceIds || []);
-    stored = cleanEntry({ ...entry, id: session.nextId++ });
+    stored = stampMonth(cleanEntry({ ...entry, id: session.nextId++ }));
     savedId = stored.id;
     session.entries = session.entries.filter((existing) => !drop.has(existing.id));
     session.entries.unshift(stored);
@@ -2159,7 +2222,8 @@ export function removeCount(id) {
   const existing = session.entries.find((entry) => entry.id === id);
   session.entries = session.entries.filter((entry) => entry.id !== id);
   writeJSON(KEYS.session, session);
-  if (existing && sheetEnabled() && !getTesting().skipCounts) {
+  const current = existing && isCurrentMonthEntry(existing, existing.store);
+  if (existing && current && sheetEnabled() && !getTesting().skipCounts) {
     const applied = amountOf(existing.sheetApplied);
     if (applied.pieces || applied.ounces || applied.quarters) {
       enqueue({
@@ -2170,6 +2234,7 @@ export function removeCount(id) {
         kind: existing.kind,
         entryId: existing.id,
         undo: true,
+        tab: existing.tab || activeMonth(existing.store).tab,
         delta: {
           pieces: -applied.pieces,
           ounces: -applied.ounces,

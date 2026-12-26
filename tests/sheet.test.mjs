@@ -29,6 +29,7 @@ import {
   setSheetClient,
   setTesting,
   testConnection,
+  testingOn,
   whenSheetIdle,
 } from "../js/data.js";
 
@@ -159,7 +160,7 @@ describe("sheet cache", { concurrency: false }, () => {
       }
       return { ok: true };
     });
-    setTesting({ skipBarcodes: true });
+    setTesting({ on: true });
     saveBarcode("075656049338", "CPR", "Airheads Bites", { pending: true });
     assert.equal(lookupBarcode("075656049338", "CPR").item.name, "Airheads Bites");
     assert.equal(lookupBarcode("075656049338", "CPR").source, "learned");
@@ -183,7 +184,7 @@ describe("sheet cache", { concurrency: false }, () => {
     assert.equal(lookupBarcode("075656049338", "CPR").item, null);
     assert.equal(lookupBarcode("999000000001", "CPR").item.name, "Oh So Jelle Pets");
     assert.equal(searchCatalog("CPR", "airheads").some((item) => item.name === "Airheads Bites"), false);
-    setTesting({ skipBarcodes: false });
+    setTesting({ on: false });
   });
 });
 
@@ -317,7 +318,7 @@ describe("sheet location counts", { concurrency: false }, () => {
     assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").total, 23);
   });
 
-  test("Don't save counts adds this phone's line on top of the sheet without changing the sheet cache", async () => {
+  test("Testing mode adds this phone's line on top of the sheet without changing the sheet cache", async () => {
     setSheetClient(async (payload) => {
       if (payload.action === "getCatalog") {
         return { ok: true, tab: "WPR - Dec 2026", items: countedItems, barcodes: [] };
@@ -325,14 +326,14 @@ describe("sheet location counts", { concurrency: false }, () => {
       return { ok: true };
     });
     await refreshStore("WPR");
-    setTesting({ skipCounts: true });
+    setTesting({ on: true });
     saveCount({
       store: "WPR", section: "Back", item: "Dum Dum Pops", kind: "count", count: 5, loose: 5,
     });
     await whenSheetIdle();
     assert.equal(getItemSheetCounts("WPR", "Dum Dum Pops").back, 4);
     assert.equal(getCounts()[0].sheetSync, "skipped");
-    setTesting({ skipCounts: false });
+    setTesting({ on: false });
   });
 });
 
@@ -629,9 +630,9 @@ describe("pieces per 10 ounces", { concurrency: false }, () => {
     assert.equal(calls.filter((call) => call.action === "savePerOz").at(-1).ounces, 8);
   });
 
-  test("Don't save new items keeps the rate on the phone and skips the sheet", async () => {
+  test("Testing mode keeps the rate on the phone and skips the sheet", async () => {
     const calls = recordingClient();
-    setTesting({ skipItems: true });
+    setTesting({ on: true });
     const perOz = savePiecesPer10("CPR", "flarp Noise Putty", 40);
     await whenSheetIdle();
     assert.equal(perOz, 4);
@@ -641,9 +642,9 @@ describe("pieces per 10 ounces", { concurrency: false }, () => {
 });
 
 describe("testing mode", { concurrency: false }, () => {
-  test("each switch blocks only that kind of sheet write", async () => {
+  test("Testing mode blocks counts, barcodes, and new items together", async () => {
     const calls = recordingClient();
-    setTesting({ skipCounts: true, skipBarcodes: false, skipItems: false });
+    setTesting({ on: true });
     saveCount({
       store: "WPR", section: "Front", item: "Dum Dum Pops", kind: "count", count: 8, loose: 8,
     });
@@ -652,42 +653,57 @@ describe("testing mode", { concurrency: false }, () => {
     assert.equal(getCounts()[0].count, 8);
     assert.equal(getCounts()[0].sheetSync, "skipped");
 
-    setTesting({ skipCounts: true, skipBarcodes: true, skipItems: true });
     saveBarcode("097138502094", "WPR", "Squeeze Pyramid", { pending: true });
     addItem("WPR", { name: "Squeeze Pyramid", ticketValue: 40 });
     await whenSheetIdle();
     assert.equal(calls.length, 0);
     assert.equal(lookupBarcode("097138502094", "WPR").item.name, "Squeeze Pyramid");
     assert.equal(getItems("WPR").some((item) => item.name === "Squeeze Pyramid"), true);
-    assert.deepEqual(getTesting(), { skipCounts: true, skipBarcodes: true, skipItems: true });
+    assert.deepEqual(getTesting(), { on: true });
   });
 
   test("turning testing off does not send the counts that were held back", async () => {
     const calls = recordingClient();
-    setTesting({ skipCounts: true });
+    setTesting({ on: true });
     saveCount({
       store: "WPR", section: "Back", item: "Dum Dum Pops", kind: "count", count: 3, loose: 3,
     });
     await whenSheetIdle();
-    setTesting({ skipCounts: false });
+    setTesting({ on: false });
     await whenSheetIdle();
     assert.equal(calls.length, 0);
     assert.equal(getCounts()[0].count, 3);
   });
 
-  test("Don't save new items keeps a pack size on the phone", async () => {
+  test("Testing mode keeps a pack size on the phone", async () => {
     const calls = recordingClient();
-    setTesting({ skipItems: true });
+    setTesting({ on: true });
     assert.deepEqual(savePackSize("WPR", "Samurai Sword", 48, "bag"), { size: 48, unit: "bag" });
     await whenSheetIdle();
     assert.equal(calls.some((call) => call.action === "savePackSize"), false);
-    setTesting({ skipItems: false });
+    setTesting({ on: false });
     savePackSize("WPR", "Samurai Sword", 48, "bag");
     await whenSheetIdle();
     const sent = calls.filter((call) => call.action === "savePackSize");
     assert.equal(sent.length, 1);
     assert.equal(sent[0].size, 48);
     assert.equal(sent[0].unit, "bag");
+  });
+
+  test("an old testing switch turns the single Testing mode on", () => {
+    localStorage.setItem("fz-testing", JSON.stringify({ skipCounts: true, skipBarcodes: false, skipItems: false }));
+    reloadLocalData();
+    assert.equal(testingOn(), true);
+    assert.deepEqual(getTesting(), { on: true });
+    assert.deepEqual(JSON.parse(localStorage.getItem("fz-testing")), { on: true });
+  });
+
+  test("old testing switches that were all off stay off", () => {
+    localStorage.setItem("fz-testing", JSON.stringify({ skipCounts: false, skipBarcodes: false, skipItems: false }));
+    reloadLocalData();
+    assert.equal(testingOn(), false);
+    assert.deepEqual(getTesting(), { on: false });
+    assert.deepEqual(JSON.parse(localStorage.getItem("fz-testing")), { on: false });
   });
 });
 

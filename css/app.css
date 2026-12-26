@@ -235,7 +235,7 @@ button:disabled { cursor: not-allowed; }
   width: 44px;
   height: 26px;
   border-radius: 999px;
-  background: var(--line-strong);
+  background: rgba(115, 82, 131, 0.28);
   position: relative;
   flex: 0 0 auto;
 }
@@ -251,6 +251,10 @@ button:disabled { cursor: not-allowed; }
 }
 .switch[aria-checked="true"] .switch-ui { background: var(--primary); }
 .switch[aria-checked="true"] .switch-ui::after { left: 21px; }
+.menu-help, .sidebar .menu-help {
+  margin: 0 10px 8px;
+  line-height: 1.35;
+}
 .field-label {
   display: block;
   font-size: 13px;
@@ -1071,6 +1075,7 @@ button.group-add {
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     overflow: auto;
+    padding-bottom: 20px;
   }
   .side-brand {
     display: flex;
@@ -1083,6 +1088,12 @@ button.group-add {
     margin-bottom: 22px;
   }
   .side-brand img { width: 52px; height: 52px; border-radius: 14px; }
+  .sidebar > .badge.testing {
+    align-self: flex-start;
+    margin: -10px 0 4px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
   .side-label, .sidebar .menu-label {
     font-size: 12px;
     font-weight: 750;

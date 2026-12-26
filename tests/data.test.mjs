@@ -315,14 +315,14 @@ describe("catalog and barcodes", { concurrency: false }, () => {
     }), /Count 120 − front 50 = 70/);
   });
 
-  test("a saved bin size stays on the phone when new items are not written", () => {
-    setTesting({ skipItems: true });
+  test("a saved bin size stays on the phone when Testing mode is on", () => {
+    setTesting({ on: true });
     assert.equal(saveMeasure("CPR", "Dum Dum Pops", "fullBin", 400), 400);
     assert.equal(saveMeasure("CPR", "Dum Dum Pops", "frontCount", 50), 50);
     const item = getItems("CPR").find((row) => row.name === "Dum Dum Pops");
     assert.equal(item.fullBin, 400);
     assert.equal(item.frontCount, 50);
-    setTesting({ skipItems: false });
+    setTesting({ on: false });
   });
 
   test("an empty front count on the sheet is not hidden by an old answer on the phone", () => {

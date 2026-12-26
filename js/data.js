@@ -479,7 +479,7 @@ function withSavedMeasures(store, items) {
   // copy is used while the sheet isn't loaded, while Testing is holding the
   // write, or while that write is still waiting to be sent.
   const sheetBacked = catalogInfo(store).source === "sheet";
-  const keepLocal = !sheetBacked || getTesting().skipItems;
+  const keepLocal = !sheetBacked || testingOn();
   return items.map((item) => {
     const key = store + ":" + item.name;
     const next = {
@@ -508,28 +508,37 @@ function cachedBarcodeRows() {
   return saved && Array.isArray(saved.rows) ? saved.rows : null;
 }
 
-export function getTesting() {
-  const saved = readJSON(KEYS.testing, {});
-  return {
-    skipCounts: !!saved.skipCounts,
-    skipBarcodes: !!saved.skipBarcodes,
-    skipItems: !!saved.skipItems,
-  };
+function testingSavedOn(saved) {
+  if (!saved || typeof saved !== "object") return false;
+  if (typeof saved.on === "boolean") return saved.on;
+  // Older phones stored three separate switches. Any one of them on means
+  // Testing mode should be fully on, so a half-on phone is not left writing
+  // some sheet changes and holding others.
+  return !!(saved.skipCounts || saved.skipBarcodes || saved.skipItems);
 }
 
-export function setTesting(partial = {}) {
-  const next = { ...getTesting(), ...partial };
-  writeJSON(KEYS.testing, {
-    skipCounts: !!next.skipCounts,
-    skipBarcodes: !!next.skipBarcodes,
-    skipItems: !!next.skipItems,
-  });
+function persistTesting(on) {
+  writeJSON(KEYS.testing, { on: !!on });
+}
+
+export function getTesting() {
+  const saved = readJSON(KEYS.testing, {});
+  const on = testingSavedOn(saved);
+  if (saved && typeof saved === "object" && typeof saved.on !== "boolean"
+    && (saved.skipCounts != null || saved.skipBarcodes != null || saved.skipItems != null)) {
+    persistTesting(on);
+  }
+  return { on };
+}
+
+export function setTesting(value = {}) {
+  const on = typeof value === "boolean" ? value : !!(value && value.on);
+  persistTesting(on);
   return getTesting();
 }
 
 export function testingOn() {
-  const flags = getTesting();
-  return flags.skipCounts || flags.skipBarcodes || flags.skipItems;
+  return getTesting().on;
 }
 
 export function getConnection() {
@@ -758,7 +767,7 @@ function rememberCountedItem(store, name, tickets, barcode) {
 }
 
 function ensureSheetItem(store, name, tickets, barcode) {
-  if (!sheetEnabled() || getTesting().skipItems) return;
+  if (!sheetEnabled() || testingOn()) return;
   const trimmed = String(name || "").trim();
   if (!trimmed) return;
   if (catalogItem(store, trimmed)) return;
@@ -920,33 +929,28 @@ function dropSyncedLearned() {
 }
 
 function queueUnsynced() {
-  if (!sheetEnabled()) return;
-  const testing = getTesting();
+  if (!sheetEnabled() || testingOn()) return;
   const box = readOutbox();
   const keys = new Set(box.map(jobKey));
-  if (!testing.skipItems) {
-    for (const item of getPendingSheetRows().items) {
-      const job = { action: "addItem", store: item.store, name: item.name, ticketValue: item.ticketValue };
-      const key = jobKey(job);
-      if (keys.has(key)) continue;
-      box.push({ id: makeId(), ...job });
-      keys.add(key);
-    }
+  for (const item of getPendingSheetRows().items) {
+    const job = { action: "addItem", store: item.store, name: item.name, ticketValue: item.ticketValue };
+    const key = jobKey(job);
+    if (keys.has(key)) continue;
+    box.push({ id: makeId(), ...job });
+    keys.add(key);
   }
-  if (!testing.skipBarcodes) {
-    for (const row of getPendingSheetRows().barcodes) {
-      const job = {
-        action: "saveBarcode",
-        code: row.code,
-        store: row.store,
-        name: row.name,
-        notes: "New product",
-      };
-      const key = jobKey(job);
-      if (keys.has(key)) continue;
-      box.push({ id: makeId(), ...job });
-      keys.add(key);
-    }
+  for (const row of getPendingSheetRows().barcodes) {
+    const job = {
+      action: "saveBarcode",
+      code: row.code,
+      store: row.store,
+      name: row.name,
+      notes: "New product",
+    };
+    const key = jobKey(job);
+    if (keys.has(key)) continue;
+    box.push({ id: makeId(), ...job });
+    keys.add(key);
   }
   writeOutbox(box);
   if (box.length) schedulePump();
@@ -1822,7 +1826,7 @@ export function copyOtherStoreDetails(store, itemName, details) {
       writeJSON(KEYS.backContainers, rows);
     }
   }
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     if (details.bin) {
       enqueue({ action: "copyStoreName", kind: "bin", store, fromStore, fromName: details.name, name });
     }
@@ -1845,7 +1849,7 @@ function rememberPerOz(store, name, perOz) {
     if (item.name.toLowerCase() === name.toLowerCase()) item.perOz = rate;
   }
   writeJSON(KEYS.added, added);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     enqueue({ action: "savePerOz", store, item: name, perOz: rate });
   }
 }
@@ -1888,7 +1892,7 @@ export function saveBarcode(code, store, itemName, options = {}) {
   const normalized = normalizeCode(raw);
   const learned = readLearned();
   const row = { code: raw, name };
-  const send = sheetEnabled() && !getTesting().skipBarcodes;
+  const send = sheetEnabled() && !testingOn();
   if (options.pending || !send) row.pending = true;
   learned[store + ":" + normalized] = row;
   writeJSON(KEYS.learned, learned);
@@ -1934,7 +1938,7 @@ export function addItem(store, { name, ticketValue } = {}) {
   const added = readAdded();
   added[store].push(item);
   writeJSON(KEYS.added, added);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     enqueue({
       action: "addItem",
       store,
@@ -1946,8 +1950,7 @@ export function addItem(store, { name, ticketValue } = {}) {
 }
 
 // Staff counted how many pieces are in 10 ounces. Divide by 10 and remember it
-// on this phone immediately. Write column D unless Testing mode is blocking
-// new-item saves. "Don't save counts" does not block this.
+// on this phone immediately. Write column D unless Testing mode is on.
 export function savePiecesPer10(store, itemName, piecesPer10, ounces = 10) {
   const name = String(itemName || "").trim();
   const pieces = typeof piecesPer10 === "number" ? piecesPer10 : Number(piecesPer10);
@@ -1973,7 +1976,7 @@ export function savePiecesPer10(store, itemName, piecesPer10, ounces = 10) {
     if (item.name.toLowerCase() === name.toLowerCase()) item.perOz = perOz;
   }
   writeJSON(KEYS.added, added);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     const tickets = guruTicketsFor(store, null, name);
     ensureSheetItem(store, name, tickets, null);
     enqueue({
@@ -1989,7 +1992,7 @@ export function savePiecesPer10(store, itemName, piecesPer10, ounces = 10) {
 }
 
 // Remember a full-bin count (column T) or a front-of-bin count (column I).
-// Used immediately. Written to the sheet unless Don't save new items is on.
+// Used immediately. Written to the sheet unless Testing mode is on.
 export function saveMeasure(store, itemName, field, pieces) {
   const name = String(itemName || "").trim();
   const count = typeof pieces === "number" ? pieces : Number(pieces);
@@ -2014,7 +2017,7 @@ export function saveMeasure(store, itemName, field, pieces) {
     if (String(item.name || "").toLowerCase() === name.toLowerCase()) item[field] = count;
   }
   writeJSON(KEYS.added, added);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     const tickets = guruTicketsFor(store, null, name);
     ensureSheetItem(store, name, tickets, null);
     enqueue({
@@ -2211,7 +2214,7 @@ export function saveCount(entry, replaceIds = []) {
     return null;
   }
   const delta = countSheetDelta(stored, baseline);
-  const skip = !sheetEnabled() || getTesting().skipCounts;
+  const skip = !sheetEnabled() || testingOn();
   if (skip) {
     // Leave the sheet as it was. Counts made while testing stay on the phone
     // until someone edits them after testing is turned off.
@@ -2233,7 +2236,7 @@ export function removeCount(id) {
   session.entries = session.entries.filter((entry) => entry.id !== id);
   writeJSON(KEYS.session, session);
   const current = existing && isCurrentMonthEntry(existing, existing.store);
-  if (existing && current && sheetEnabled() && !getTesting().skipCounts) {
+  if (existing && current && sheetEnabled() && !testingOn()) {
     const applied = amountOf(existing.sheetApplied);
     if (applied.pieces || applied.ounces || applied.quarters) {
       enqueue({
@@ -2445,7 +2448,7 @@ function packSaveCode(store, name) {
 
 // Remember how many pieces are in one pack. Inner and case are the names on screen.
 // The phone still stores the older bag and box keys so a saved size keeps loading.
-// Written to the Pack Sizes tab unless Testing mode is blocking new-item saves.
+// Written to the Pack Sizes tab unless Testing mode is on.
 export function savePackSize(store, itemName, size, unit) {
   const name = String(itemName || "").trim();
   const count = positivePack(size);
@@ -2456,7 +2459,7 @@ export function savePackSize(store, itemName, size, unit) {
     box: word === "bag" ? null : count,
     explicit: true,
   });
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     enqueue({
       action: "savePackSize",
       store,
@@ -2482,7 +2485,7 @@ export function saveItemPacks(store, itemName, bag, box) {
   if (!name || (store !== "WPR" && store !== "CPR")) return null;
   const had = packRecordForName(name);
   writePackRecord(store, name, { bag: perBag, box: perBox, explicit: true });
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     if (!perBag && !perBox) {
       if (had) {
         enqueue({
@@ -2549,7 +2552,7 @@ export function saveContainer(name, lb, oz) {
   rows.push({ name: trimmed, lb: pounds, oz: ounces, localOnly: true });
   mem.containers = rows;
   writeJSON(KEYS.containers, rows);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     enqueue({ action: "saveContainer", name: trimmed, lb: pounds, oz: ounces });
   }
   return { name: trimmed, lb: pounds, oz: ounces };
@@ -2610,7 +2613,7 @@ export function saveBackFull(store, itemName, container, pieces) {
   saved.back[store + ":" + name + ":" + box] = count;
   mem.measures = saved;
   writeJSON(KEYS.measures, saved);
-  if (sheetEnabled() && !getTesting().skipItems) {
+  if (sheetEnabled() && !testingOn()) {
     enqueue({ action: "saveBackFull", store, item: name, container: box, pieces: count });
   }
   return count;
@@ -2672,7 +2675,7 @@ export function undoBarcodeLink(linkId) {
   writeOutbox(box);
   link.undone = true;
   writeLinks(links);
-  if (link.synced && sheetEnabled() && !getTesting().skipBarcodes) {
+  if (link.synced && sheetEnabled() && !testingOn()) {
     enqueue({
       action: "undoBarcode",
       store: link.store,

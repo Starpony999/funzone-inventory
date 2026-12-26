@@ -31,7 +31,6 @@ import {
   getItemPacks,
   getPrefs,
   getSheetStatus,
-  getTesting,
   itemMatchesQuery,
   lastContainer,
   listContainers,
@@ -176,7 +175,7 @@ function scriptCanAutoAdd() {
 function needsOffListTickets() {
   if (!state.item || !state.item.offList) return false;
   if (state.item.tickets != null) return false;
-  if (!sheetEnabled() || getTesting().skipItems) return false;
+  if (!sheetEnabled() || testingOn()) return false;
   return !scriptCanAutoAdd();
 }
 
@@ -313,11 +312,15 @@ function render(keepScroll) {
   const next = cameraNext();
   const holdScroll = keepScroll || (paintedScreen === state.screen && padScreen());
   const y = holdScroll ? window.scrollY : 0;
+  const sidebar = document.querySelector(".sidebar");
+  const sideY = sidebar ? sidebar.scrollTop : 0;
   paintedScreen = state.screen;
   if (keep && next === "show") live.remove();
   else if (keep) stopCamera();
   app.innerHTML = shell();
   window.scrollTo(0, y);
+  const freshSidebar = document.querySelector(".sidebar");
+  if (freshSidebar) freshSidebar.scrollTop = sideY;
   document.body.classList.toggle("modal-open", !!(state.dupDraft || state.confirmClear || state.groupConfirm || state.confirmRemove != null));
   const fresh = document.getElementById("camWrap");
   if (keep && next === "show" && fresh) {
@@ -331,15 +334,10 @@ function render(keepScroll) {
 }
 
 function statusNote() {
-  const flags = getTesting();
-  const held = [];
-  if (flags.skipCounts) held.push("counts");
-  if (flags.skipBarcodes) held.push("barcodes");
-  if (flags.skipItems) held.push("new items");
-  if (held.length) {
+  if (testingOn()) {
     return {
       testing: true,
-      text: "Testing mode is on. Not saving " + held.join(", ") + " to the Google Sheet.",
+      text: "Testing mode is on. Counts, barcodes, and new items stay on this phone and are not saved to the Google Sheet.",
     };
   }
   const conn = getConnection();
@@ -413,7 +411,6 @@ function shell() {
 }
 
 function sidebar() {
-  const flags = getTesting();
   const stores = STORES.map((store) => `
     <button type="button" class="seg ${state.store === store.id ? "on" : ""}" data-action="store" data-store="${store.id}">${esc(store.id)}</button>`).join("");
   const sections = SECTIONS.map((section) => `
@@ -424,6 +421,7 @@ function sidebar() {
         <img src="apple-touch-icon.png?v=2" alt="" width="52" height="52">
         <div>Fun Zone<br>Inventory</div>
       </div>
+      ${testingOn() ? `<div class="badge testing">Testing</div>` : ""}
       <div class="side-label">Store</div>
       <div class="seg-row">${stores}</div>
       <div class="side-label">Section</div>
@@ -436,11 +434,8 @@ function sidebar() {
         ${state.store ? `<button class="btn link" data-action="recent-links">Recent barcode links</button>` : ""}
         ${state.store ? `<button class="btn link" data-action="reload-sheet">Reload from sheet</button>` : ""}
         <button class="btn link" data-action="sheet-settings">Sheet connection</button>
+        ${testingModeControl()}
         ${zoomSideControl()}
-        <div class="menu-label">Testing mode</div>
-        ${testingSwitch("skipCounts", "Don't save counts", flags.skipCounts)}
-        ${testingSwitch("skipBarcodes", "Don't save barcodes", flags.skipBarcodes)}
-        ${testingSwitch("skipItems", "Don't save new items", flags.skipItems)}
       </div>
     </aside>`;
 }
@@ -457,12 +452,15 @@ function zoomSideControl() {
     </div>`;
 }
 
-function testingSwitch(flag, label, on) {
+function testingModeControl() {
+  const on = testingOn();
   return `
-    <button class="switch" role="switch" aria-checked="${on ? "true" : "false"}" data-action="testing" data-flag="${flag}">
-      <span>${label}</span>
+    <div class="menu-label">Testing mode</div>
+    <button class="switch" role="switch" aria-checked="${on ? "true" : "false"}" data-action="testing">
+      <span>Testing mode</span>
       <span class="switch-ui" aria-hidden="true"></span>
-    </button>`;
+    </button>
+    <p class="small menu-help">Practice without writing to the Google Sheet.</p>`;
 }
 
 function header() {
@@ -470,17 +468,13 @@ function header() {
     ? `<div class="badge">${esc(state.store)}${state.section ? " · " + esc(state.section) : ""}</div>`
     : "";
   const testingBadge = testingOn() ? `<div class="badge testing">Testing</div>` : "";
-  const flags = getTesting();
   const menu = state.menuOpen ? `
     <div class="menu" role="menu">
       ${state.section ? `<button class="btn quiet" data-action="change-section">Change section</button>` : ""}
       ${state.store ? `<button class="btn quiet" data-action="change-store">Change store</button>` : ""}
       ${state.entries.length ? `<button class="btn quiet danger" data-action="clear-session">Start a new session</button>` : ""}
       ${zoomSideControl()}
-      <div class="menu-label">Testing mode</div>
-      ${testingSwitch("skipCounts", "Don't save counts", flags.skipCounts)}
-      ${testingSwitch("skipBarcodes", "Don't save barcodes", flags.skipBarcodes)}
-      ${testingSwitch("skipItems", "Don't save new items", flags.skipItems)}
+      ${testingModeControl()}
       ${state.store ? `<button class="btn quiet" data-action="recent-links">Recent barcode links</button>` : ""}
       ${state.store ? `<button class="btn quiet" data-action="reload-sheet">Reload from sheet</button>` : ""}
       <button class="btn quiet" data-action="sheet-settings">Sheet connection</button>
@@ -1151,7 +1145,7 @@ function offListTicketsScreen() {
 function per10Screen() {
   const ounces = Number(state.perOzOz);
   const ready = Number(state.per10) > 0 && ounces > 0;
-  const held = getTesting().skipItems
+  const held = testingOn()
     ? `<p class="small">Testing mode: this is used for the count, and it is not written to the sheet.</p>`
     : `<p class="small">This is saved on the item so it is not asked again.</p>`;
   return `
@@ -1185,7 +1179,7 @@ function itemBanner() {
     ? `<div class="small warn" style="margin-top:8px">This name isn't on ${esc(monthListLabel(state.store))} yet. Saving this count will add it to that tab.</div>`
     : "";
   const pending = state.item.pending
-    ? `<div class="small" style="margin-top:8px">New product, saved on this phone. ${getTesting().skipItems ? "Not sent to the sheet (testing)." : "It will be added to the sheet."}</div>`
+    ? `<div class="small" style="margin-top:8px">New product, saved on this phone. ${testingOn() ? "Not sent to the sheet (testing)." : "It will be added to the sheet."}</div>`
     : "";
   return `
     <div class="card banner">
@@ -1532,7 +1526,7 @@ function backFillScreen() {
 
 function backFullScreen() {
   const ready = Number(state.measureInput) > 0;
-  const held = getTesting().skipItems
+  const held = testingOn()
     ? `<p class="small">Testing mode: this is used for the count, and it is not written to the sheet.</p>`
     : `<p class="small">This is saved on the Back Containers tab so it is not asked again.</p>`;
   return `
@@ -1611,7 +1605,7 @@ function frontFullScreen() {
 function measureScreen() {
   const front = state.measure === "front";
   const ready = Number(state.measureInput) > 0;
-  const held = getTesting().skipItems
+  const held = testingOn()
     ? `<p class="small">Testing mode: this is used for the count, and it is not written to the sheet.</p>`
     : `<p class="small">This is saved on the item so it is not asked again.</p>`;
   return `
@@ -2935,10 +2929,8 @@ function onClick(event) {
       render();
       break;
     case "testing": {
-      const flag = button.dataset.flag;
-      const current = getTesting();
-      setTesting({ [flag]: !current[flag] });
-      state.menuOpen = true;
+      setTesting({ on: !testingOn() });
+      if (button.closest(".menu")) state.menuOpen = true;
       render();
       break;
     }

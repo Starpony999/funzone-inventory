@@ -861,7 +861,7 @@ describe("bin item sheet", () => {
     assert.match(src, /action === "savePackSize"/);
     assert.match(src, /getSheetByName\("Quick Count Groups"\)/);
     assert.match(src, /quickGroups: readQuickGroups_\(\)/);
-    assert.match(src, /var SCRIPT_VERSION = 9/);
+    assert.match(src, /var SCRIPT_VERSION = 10/);
     assert.match(src, /function ensureMonthItem_/);
     assert.match(src, /WPR Guru Tickets|WPRTickets/);
     assert.match(src, /ensureMonthItem_\(sheet, store, body\)/);

@@ -455,7 +455,7 @@ describe("apps script shared pack sizes", { concurrency: false }, () => {
     assert.equal(script.barcodes.grid[1][8], 50);
     const catalog = script.context.handle_({ pin: PIN, action: "getCatalog", store: "WPR" });
     assert.equal(catalog.ok, true);
-    assert.equal(catalog.scriptVersion, 9);
+    assert.equal(catalog.scriptVersion, 10);
     const silly = catalog.barcodes.find((row) => row.code === "097138813374");
     assert.equal(silly.inner, 50);
   });

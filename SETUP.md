@@ -37,11 +37,11 @@ That limit shows up when the project has `@OnlyCurrentDoc`, or when `appsscript.
 "oauthScopes": [
   "https://www.googleapis.com/auth/spreadsheets",
   "https://www.googleapis.com/auth/script.external_request",
-  "https://www.googleapis.com/auth/drive.readonly"
+  "https://www.googleapis.com/auth/drive"
 ]
 ```
 
-The first scope is the one that fixes the `openById` error. The second is the external-request scope the web app needs. The third lets the script find next year's inventory file in the Fun Zone Information folder. Once this list is set, Apps Script will not add scopes on its own, so leave all three in place.
+The first scope is the one that fixes the `openById` error. The second is the external-request scope the web app needs. The third lets the script find the yearly inventory file in the Fun Zone Information folder and, when a new year starts, create `FunZone Inventory <year>` in that folder. `drive.readonly` is not enough to create or move that file. Once this list is set, Apps Script will not add scopes on its own, so leave all three in place.
 
 5. Save `appsscript.json`.
 
@@ -55,7 +55,7 @@ A full file, if yours is almost empty, looks like this:
   "oauthScopes": [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/script.external_request",
-    "https://www.googleapis.com/auth/drive.readonly"
+    "https://www.googleapis.com/auth/drive"
   ]
 }
 ```
@@ -159,6 +159,8 @@ Those sizes are saved on the **Barcodes** tab of the barcodes spreadsheet, in **
 
 Version 9 of the script is the one that writes inner and case on the Barcodes tab. Paste and deploy a **New version** the same way as above. The first catalog load adds the two columns if they are missing, and copies a known Pack Sizes value onto a barcode row that does not have those sizes yet.
 
+Version 10 of the script creates next year's inventory spreadsheet and January tabs. Paste and deploy a **New version** the same way as above, and confirm `appsscript.json` uses the Drive scope in **Let the script open both spreadsheets**.
+
 ## Update the script before staff weigh a new item
 
 The app asks how many pieces are in a weighed amount, with ounces (starting at 10) and a piece count, then writes pieces divided by ounces into column D. The script on Google has to be the new one or column D stays blank.
@@ -221,14 +223,13 @@ The web app URL stays the same. Phones do not need a new link.
 
 ## A new year
 
-The app looks in the shared Drive folder **Fun Zone Information** for a spreadsheet named exactly `FunZone Inventory 2027` (or whatever the year is).
+You do not make next year's spreadsheet by hand. The first time a phone opens Wentzville or Cottleville in January, the script looks in the shared Drive folder **Fun Zone Information** for `FunZone Inventory 2027` (or whatever the year is). If that file is not there, it creates it in that same folder.
 
-1. In that folder, right-click **FunZone Inventory 2026**.
-2. Click **Make a copy**.
-3. Rename the copy to `FunZone Inventory 2027`. The words and the space have to match.
-4. Leave it in that same folder.
+The new file starts with a blank `Sheet1`. The script copies that store's latest tab from the previous year's file (`WPR - Dec 2026` or `CPR - Dec 2026`), names the copy `WPR - Jan 2027` or `CPR - Jan 2027`, and clears the same count columns as any other new month: F, G, J, K, L, and U. Names, ticket values, pieces per ounce, formulas, and headers stay. After the first real tab is in the file, the blank `Sheet1` is removed.
 
-You do not edit the app. In January it will find the new file and, the first time someone counts, create `WPR - Jan 2027` from the latest 2026 tab.
+If Wentzville is opened on January 1 and Cottleville is opened later, Cottleville still copies from `CPR - Dec 2026`. Two phones opening at the same time do not create two yearly files or two copies of the same January tab.
+
+Paste `apps-script/Code.gs` and deploy a **New version** before January. Version 10 is the one that creates the yearly file. The `oauthScopes` list must include `https://www.googleapis.com/auth/drive` (not `drive.readonly`) so the script can put the new file in the Fun Zone Information folder. If Google asks you to authorize again after that scope change, allow it. The web app link and the PIN stay the same.
 
 ## How a count lands on the sheet
 

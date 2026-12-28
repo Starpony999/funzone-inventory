@@ -102,7 +102,12 @@ describe("new month count reset", () => {
     assert.equal(ensure.includes("clearPlainCountInputs_(source"), false);
     assert.equal(ensure.includes("clearContent"), false);
     assert.match(ensure, /moveActiveSheet\(1\)/);
+    assert.match(ensure, /source\.copyTo\(ss\)/);
+    assert.match(ensure, /removeDefaultSheet1_\(ss\)/);
     assert.equal(ensure.includes("getNumSheets()"), false);
+    assert.match(src, /findInventory_\(now\.year - 1\)/);
+    assert.match(src, /Copy of/);
+    assert.match(src, /LockService\.getScriptLock\(\)/);
     const undo = src.slice(src.indexOf("function undoBarcode_"), src.indexOf("function readBarcodes_"));
     assert.match(undo, /current !== name/);
     assert.match(undo, /deleteRow\(found\)/);

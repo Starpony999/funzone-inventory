@@ -16,9 +16,12 @@
  * Column D is never replaced when it already has a formula.
  *
  * Do not add @OnlyCurrentDoc. This script opens the inventory file and the
- * barcodes file by id. If the project is limited to the current spreadsheet,
- * saves fail with "Specified permissions are not sufficient to call
- * SpreadsheetApp.openById". The scopes to put in appsscript.json are in SETUP.md.
+ * barcodes file by id, and it creates next year's inventory file in the Fun
+ * Zone Information folder. If the project is limited to the current
+ * spreadsheet, saves fail with "Specified permissions are not sufficient to
+ * call SpreadsheetApp.openById". The scopes to put in appsscript.json are in
+ * SETUP.md. Creating that yearly file needs Drive write access, not
+ * drive.readonly.
  */
 
 var FOLDER_ID = "11ba7qa03V3YR4frWvtsp6R0wtxvH-j0T";
@@ -78,7 +81,11 @@ var SECTION_COL = { Front: 10, Back: 11, "Break Room": 12 }; // J K L
 // Version 9 stores Pieces per inner and Pieces per case on the Barcodes tab.
 // Those sizes are shared by WPR and CPR. Pack Sizes stays as a fallback for
 // items that do not have a barcode row yet.
-var SCRIPT_VERSION = 9;
+// Version 10 creates FunZone Inventory <year> in the Fun Zone Information
+// folder when a new year starts, seeds each store's January tab from that
+// store's latest tab in the previous year's file, and removes the blank
+// Sheet1 that Google adds to a brand-new spreadsheet.
+var SCRIPT_VERSION = 10;
 var APPLIED_JOBS_KEY = "FZ_APPLIED_JOBS";
 var APPLIED_JOBS_MAX = 250;
 
@@ -147,12 +154,21 @@ function dispatch_(body) {
   return { ok: false, error: "unknown-action", message: "Unknown action." };
 }
 
+// Nested waitLock is safe in Apps Script, but a nested releaseLock drops the
+// outer lock. Depth keeps one acquire/release pair for the whole request.
+var LOCK_DEPTH_ = 0;
+
 function withLock_(fn) {
+  if (LOCK_DEPTH_ > 0) return fn();
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  // Yearly file creation and a cross-spreadsheet tab copy can take longer
+  // than a count write. The second phone on Jan 1 waits for the first.
+  lock.waitLock(60000);
+  LOCK_DEPTH_ = 1;
   try {
     return fn();
   } finally {
+    LOCK_DEPTH_ = 0;
     lock.releaseLock();
   }
 }
@@ -182,19 +198,127 @@ function parseTab_(name) {
   return { store: match[1], month: month, year: Number(match[3]), name: String(name).trim() };
 }
 
-function openInventory_(year) {
-  var name = "FunZone Inventory " + year;
+function inventoryName_(year) {
+  return "FunZone Inventory " + year;
+}
+
+function inventoryFolder_() {
+  return DriveApp.getFolderById(FOLDER_ID);
+}
+
+function findInventoryFile_(year) {
+  var files = inventoryFolder_().getFilesByName(inventoryName_(year));
+  if (files.hasNext()) return files.next();
+  return null;
+}
+
+// Open an existing yearly file. Never creates one. 2026 still falls back to
+// the known spreadsheet id when the folder lookup misses.
+function findInventory_(year) {
   try {
-    var folder = DriveApp.getFolderById(FOLDER_ID);
-    var files = folder.getFilesByName(name);
-    if (files.hasNext()) return SpreadsheetApp.open(files.next());
+    var file = findInventoryFile_(year);
+    if (file) return SpreadsheetApp.open(file);
   } catch (err) {
     // Fall through to the known 2026 file if Drive lookup fails.
   }
-  if (String(year) === "2026") return SpreadsheetApp.openById(INVENTORY_2026_ID);
-  var error = new Error("There's no spreadsheet named " + name + " in the Fun Zone Information folder.");
-  error.code = "no-spreadsheet";
-  throw error;
+  if (String(year) === "2026") {
+    try {
+      return SpreadsheetApp.openById(INVENTORY_2026_ID);
+    } catch (err2) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function createYearlyInventory_(year) {
+  var name = inventoryName_(year);
+  var folder = inventoryFolder_();
+  var ss = SpreadsheetApp.create(name);
+  try {
+    DriveApp.getFileById(ss.getId()).moveTo(folder);
+  } catch (err) {
+    try {
+      DriveApp.getFileById(ss.getId()).setTrashed(true);
+    } catch (ignored) {}
+    var moveFail = new Error("Could not put " + name + " in the Fun Zone Information folder.");
+    moveFail.code = "no-spreadsheet";
+    throw moveFail;
+  }
+  return ss;
+}
+
+function openInventory_(year) {
+  var found = findInventory_(year);
+  if (found) return found;
+  // 2026 already has a known file. Do not create a second FunZone Inventory 2026.
+  if (String(year) === "2026") {
+    var missing2026 = new Error("There's no spreadsheet named " + inventoryName_(year) + " in the Fun Zone Information folder.");
+    missing2026.code = "no-spreadsheet";
+    throw missing2026;
+  }
+  return withLock_(function () {
+    var again = findInventory_(year);
+    if (again) return again;
+    try {
+      return createYearlyInventory_(year);
+    } catch (err) {
+      if (err && err.code) throw err;
+      var error = new Error("There's no spreadsheet named " + inventoryName_(year) + " in the Fun Zone Information folder.");
+      error.code = "no-spreadsheet";
+      throw error;
+    }
+  });
+}
+
+function currentMonthSheet_(ss, store, now) {
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var info = parseTab_(sheets[i].getName());
+    if (info && info.store === store && info.year === now.year && info.month === now.month) {
+      return ss.getSheetByName(info.name);
+    }
+  }
+  return null;
+}
+
+function latestEarlierTab_(ss, store, cursor) {
+  var sheets = ss.getSheets();
+  var best = null;
+  for (var i = 0; i < sheets.length; i++) {
+    var info = parseTab_(sheets[i].getName());
+    if (!info || info.store !== store) continue;
+    var score = info.year * 12 + info.month;
+    if (score < cursor && (!best || score > best.score)) {
+      best = { score: score, name: info.name };
+    }
+  }
+  return best ? ss.getSheetByName(best.name) : null;
+}
+
+// Prefer an earlier tab in this year's file. In January that file is empty,
+// so copy the store's latest tab from FunZone Inventory <year - 1>.
+function sourceTabForMonth_(ss, store, now) {
+  var cursor = now.year * 12 + now.month;
+  var local = latestEarlierTab_(ss, store, cursor);
+  if (local) return local;
+  var previous = findInventory_(now.year - 1);
+  if (!previous) return null;
+  return latestEarlierTab_(previous, store, cursor);
+}
+
+function sheetIsUnused_(sheet) {
+  return sheet.getLastRow() === 0 && sheet.getLastColumn() === 0;
+}
+
+// A brand-new spreadsheet starts with a blank Sheet1. Drop it once a real
+// month tab is in the file. Leave Sheet1 if it has data or is the only sheet.
+function removeDefaultSheet1_(ss) {
+  var sheet1 = ss.getSheetByName("Sheet1");
+  if (!sheet1) return;
+  if (ss.getSheets().length < 2) return;
+  if (!sheetIsUnused_(sheet1)) return;
+  ss.deleteSheet(sheet1);
 }
 
 function ensureMonth_(ss, store) {
@@ -205,42 +329,35 @@ function ensureMonth_(ss, store) {
   }
   var now = storeNow_();
   var desired = store + " - " + MONTH_ABBR[now.month] + " " + now.year;
-  var sheets = ss.getSheets();
-  var parsed = [];
-  for (var i = 0; i < sheets.length; i++) {
-    var info = parseTab_(sheets[i].getName());
-    if (info && info.store === store) parsed.push(info);
-  }
-  for (var j = 0; j < parsed.length; j++) {
-    if (parsed[j].year === now.year && parsed[j].month === now.month) {
-      return ss.getSheetByName(parsed[j].name);
+  var existing = currentMonthSheet_(ss, store, now);
+  if (existing) return existing;
+  return withLock_(function () {
+    var again = currentMonthSheet_(ss, store, now);
+    if (again) return again;
+    var source = sourceTabForMonth_(ss, store, now);
+    if (!source) {
+      var missing = new Error("No earlier month tab to copy for " + store + ".");
+      missing.code = "no-previous-tab";
+      throw missing;
     }
-  }
-  var cursor = now.year * 12 + now.month;
-  var best = null;
-  for (var k = 0; k < parsed.length; k++) {
-    var score = parsed[k].year * 12 + parsed[k].month;
-    if (score < cursor && (!best || score > best.score)) best = { score: score, name: parsed[k].name };
-  }
-  if (!best) {
-    var missing = new Error("No earlier month tab to copy for " + store + ".");
-    missing.code = "no-previous-tab";
-    throw missing;
-  }
-  var source = ss.getSheetByName(best.name);
-  // Measure the previous tab first. getLastRow() on a sheet that copyTo()
-  // just returned is often 0 until the copy finishes, and the old clear
-  // then skipped every column. September's Front / Back / Break Room
-  // numbers stayed on October. The previous tab is only read.
-  var lastRow = source.getLastRow();
-  var masks = countInputFormulaMask_(source, lastRow);
-  var copy = source.copyTo(ss);
-  copy.setName(desired);
-  ss.setActiveSheet(copy);
-  ss.moveActiveSheet(1);
-  clearPlainCountInputs_(copy, masks);
-  SpreadsheetApp.flush();
-  return copy;
+    // Measure the previous tab first. getLastRow() on a sheet that copyTo()
+    // just returned is often 0 until the copy finishes, and the old clear
+    // then skipped every column. September's Front / Back / Break Room
+    // numbers stayed on October. The previous tab is only read.
+    // Cross-spreadsheet copyTo names the new tab "Copy of <original name>".
+    // setName replaces that. Formulas, formatting, and headers come across
+    // with the copy; only the count inputs on the copy are cleared.
+    var lastRow = source.getLastRow();
+    var masks = countInputFormulaMask_(source, lastRow);
+    var copy = source.copyTo(ss);
+    copy.setName(desired);
+    ss.setActiveSheet(copy);
+    ss.moveActiveSheet(1);
+    clearPlainCountInputs_(copy, masks);
+    removeDefaultSheet1_(ss);
+    SpreadsheetApp.flush();
+    return copy;
+  });
 }
 
 // True when a count formula names a cell or a function and must be kept.

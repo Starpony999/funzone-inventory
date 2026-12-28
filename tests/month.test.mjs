@@ -44,7 +44,7 @@ function recordingClient() {
     if (payload.action === "getCatalog") {
       return { ok: true, tab: monthTabName(payload.store || "WPR", new Date()), items: [], barcodes: [] };
     }
-    return { ok: true, updates: {}, skipped: [], scriptVersion: 9 };
+    return { ok: true, updates: {}, skipped: [], scriptVersion: 10 };
   });
   return calls;
 }

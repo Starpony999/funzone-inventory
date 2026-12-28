@@ -54,7 +54,9 @@ export const SECTIONS = ["Front", "Back", "Break Room"];
 // earlier month, and ignores a repeated applyCount jobId.
 // Version 9 stores Pieces per inner and Pieces per case on the Barcodes tab
 // and shares those sizes across WPR and CPR.
-export const EXPECTED_SCRIPT_VERSION = 9;
+// Version 10 creates FunZone Inventory <year> when a new year starts and
+// seeds each store's January tab from December of the previous year.
+export const EXPECTED_SCRIPT_VERSION = 10;
 
 export const BIN_WORDS = [
   { q: 1, word: "Quarter" },
